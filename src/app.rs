@@ -2554,9 +2554,9 @@ impl ViewRsApp {
         }
     }
 
-    /// 若开启了「自动检查更新」，在应用启动 1 分钟后静默检查一次（不影响启动速度与短时看图，失败不打扰）。
+    /// 若开启了「自动检查更新」，在应用启动 1 分钟后且距上次检查已满 24 小时时静默检查一次。
     fn schedule_auto_update_check(&self, cx: &mut Context<Self>) {
-        if !self.settings.auto_check_updates {
+        if !self.settings.auto_check_updates || !updater::should_auto_check_now() {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -2568,11 +2568,13 @@ impl ViewRsApp {
                     app.settings.auto_check_updates
                         && app.available_update.is_none()
                         && !app.update_checking
+                        && updater::should_auto_check_now()
                 })
                 .unwrap_or(false);
             if !should_check {
                 return;
             }
+            updater::record_auto_check_now();
             let result = cx
                 .background_executor()
                 .spawn(async move { updater::check_for_updates() })
@@ -2606,6 +2608,7 @@ impl ViewRsApp {
         }
         self.update_checking = true;
         self.update_error = None;
+        updater::record_auto_check_now();
         let task = cx
             .background_executor()
             .spawn(async move { updater::check_for_updates() });

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::settings;
 
@@ -257,6 +257,47 @@ fn strip_inline_markdown(input: &str) -> String {
         .replace('`', "")
         .trim()
         .to_owned()
+}
+
+/// 自动检查更新的最小间隔（24 小时），避免频繁启动打扰用户或消耗 GitHub API 额度。
+pub const AUTO_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
+
+fn last_auto_check_file_path() -> Option<PathBuf> {
+    settings::settings_file_path().and_then(|p| p.parent().map(|d| d.join("last_update_check.txt")))
+}
+
+fn is_check_due(last_ts_secs: Option<u64>, now_secs: u64) -> bool {
+    match last_ts_secs {
+        None => true,
+        Some(prev) if prev > now_secs => true,
+        Some(prev) => now_secs.saturating_sub(prev) >= AUTO_CHECK_INTERVAL_SECS,
+    }
+}
+
+/// 判断距离上次检查更新是否已满 24 小时。
+#[must_use]
+pub fn should_auto_check_now() -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let last = last_auto_check_file_path()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    is_check_due(last, now)
+}
+
+/// 记录本次检查更新时间戳（静默写盘，用于 24 小时节流）。
+pub fn record_auto_check_now() {
+    let Some(path) = last_auto_check_file_path() else {
+        return;
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, now.to_string());
 }
 
 /// 检查是否刚从旧版本升级到当前版本，并持久化当前版本号。
@@ -1132,5 +1173,16 @@ mod tests {
                 (false, "• 更快解码 (src/decoder.rs)".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn auto_check_throttle_respects_24h_interval() {
+        let now = 1_700_000_000u64;
+        assert!(is_check_due(None, now));
+        assert!(!is_check_due(Some(now - 60), now));
+        assert!(!is_check_due(Some(now - AUTO_CHECK_INTERVAL_SECS + 1), now));
+        assert!(is_check_due(Some(now - AUTO_CHECK_INTERVAL_SECS), now));
+        // 时钟回拨时允许重新检查，防止永久卡死
+        assert!(is_check_due(Some(now + 3600), now));
     }
 }

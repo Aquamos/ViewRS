@@ -6,7 +6,6 @@
 *.deb
 *.wixobj
 *.wixpdb
-Cargo.lock
 *.swp
 *.swo
 *~

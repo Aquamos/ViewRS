@@ -28,7 +28,7 @@ cargo test
 - **Keep `gpui` and `gpui_platform` pinned** to exact versions (`=0.3.0`) unless intentionally upgrading and testing across platforms.
 - **Keep Windows installers strictly per-user** (`PrivilegesRequired=lowest` in `packaging/windows/ViewRS.iss`, `InstallScope="perUser"` in `packaging/windows/ViewRS.wxs`).
 - **Keep version numbers in sync** across `Cargo.toml`, `src/main.rs`, `packaging/windows/ViewRS.iss`, and `CHANGELOG.md` on releases.
-- **No build artifacts in Git**: Do not commit `target/`, `dist/`, `*.zip`, `*.msi`, `*.dmg`, `*.deb`, or `Cargo.lock`.
+- **No build artifacts in Git**: Do not commit `target/`, `dist/`, `*.zip`, `*.msi`, `*.dmg`, or `*.deb`. (Keep `Cargo.lock` committed for reproducible application builds.)
 - Follow the checks in [TESTING.md](TESTING.md) when changing UI layout, shortcuts, printing, metadata, editor, updater, or icon assets.
 
 ## Commit Style / 提交风格

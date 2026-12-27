@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::ViewRsApp;
+use super::motion::{CHROME_HIDE_MS, CHROME_REVEAL_MS, INFO_PANEL_MS};
 use super::theme::{TOP_BAR_HEIGHT, ThemeMode, ThemePalette, transition_duration_ms};
 use super::widgets::build_tooltip;
 use crate::actions::{
@@ -123,25 +124,96 @@ impl Render for ViewRsApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.theme.palette();
         let is_fullscreen = window.is_fullscreen();
+        let reduce_motion = cx.reduce_motion();
         let canvas_bg = if is_fullscreen {
             0x000000
         } else {
             palette.canvas_bg
         };
 
+        let was_fullscreen = self.is_fullscreen_cached;
+        self.is_fullscreen_cached = is_fullscreen;
+        if is_fullscreen && !was_fullscreen {
+            // 刚切入全屏时立即开始静置倒计时（即使刚点完全屏按钮未挪鼠标也能 3 秒后自动淡出）。
+            self.last_activity = Instant::now();
+            self.chrome_hovered = false;
+            self.nav_hovered = false;
+            self.wake_chrome(cx);
+            self.wake_nav_buttons(cx);
+        } else if !is_fullscreen
+            && was_fullscreen
+            && !self.settings.toolbar_disabled()
+            && self.settings.toolbar_hide_timeout().is_none()
+        {
+            self.chrome_visible = true;
+        }
+
         if self.settings.toolbar_disabled() || self.frameless_fit_mode {
             self.chrome_visible = false;
-        } else if self.settings.toolbar_hide_timeout().is_none() {
+        } else if let Some(timeout) = self.effective_toolbar_hide_timeout(is_fullscreen) {
+            if self.current_image.is_some()
+                && !self.show_info
+                && !self.has_modal_dialog()
+                && !self.is_dragging
+                && !self.chrome_hovered
+                && self.last_activity.elapsed() > timeout
+            {
+                self.chrome_visible = false;
+            } else if self.chrome_visible && !self.chrome_hide_timer_active {
+                self.wake_chrome(cx);
+            }
+        } else {
             self.chrome_visible = true;
-        } else if let Some(timeout) = self.settings.toolbar_hide_timeout()
-            && self.current_image.is_some()
-            && !self.show_info
+        }
+
+        // 推进悬浮工具栏、翻页按钮与信息浮层的可中断非对称淡入淡出。
+        let chrome_overlay = self.chrome_is_overlay(is_fullscreen);
+        let want_chrome = self.should_show_chrome();
+        if chrome_overlay {
+            self.chrome_fade.set_target(
+                if want_chrome { 1.0 } else { 0.0 },
+                CHROME_REVEAL_MS,
+                CHROME_HIDE_MS,
+                reduce_motion,
+            );
+            if self.chrome_fade.advance(reduce_motion) {
+                window.request_animation_frame();
+            }
+        } else {
+            self.chrome_fade.snap(if want_chrome { 1.0 } else { 0.0 });
+        }
+        if !self.chrome_fade.is_visible() {
+            self.chrome_hovered = false;
+        }
+
+        let nav_timeout = self.effective_nav_hide_timeout(is_fullscreen);
+        let want_nav_buttons = self.files.len() > 1
             && !self.has_modal_dialog()
-            && !self.is_dragging
-            && !self.slideshow_active
-            && self.last_activity.elapsed() > timeout
-        {
-            self.chrome_visible = false;
+            && !self.frameless_fit_mode
+            && !self.settings.nav_buttons_disabled()
+            && (nav_timeout.is_none() || self.nav_buttons_visible);
+        self.nav_fade.set_target(
+            if want_nav_buttons { 1.0 } else { 0.0 },
+            CHROME_REVEAL_MS,
+            CHROME_HIDE_MS,
+            reduce_motion,
+        );
+        if self.nav_fade.advance(reduce_motion) {
+            window.request_animation_frame();
+        }
+        if !self.nav_fade.is_visible() {
+            self.nav_hovered = false;
+        }
+
+        let want_info = self.show_info && self.metadata.is_some();
+        self.info_fade.set_target(
+            if want_info { 1.0 } else { 0.0 },
+            INFO_PANEL_MS,
+            INFO_PANEL_MS,
+            reduce_motion,
+        );
+        if self.info_fade.advance(reduce_motion) {
+            window.request_animation_frame();
         }
 
         if self.pending_frameless_resize && self.frameless_fit_mode {
@@ -168,6 +240,7 @@ impl Render for ViewRsApp {
         if (new_size.0 - self.viewport_size.0).abs() > 0.5
             || (new_size.1 - self.viewport_size.1).abs() > 0.5
         {
+            self.zoom_anim = None;
             self.viewport_size = new_size;
             if let Some(image) = self.current_image.as_ref() {
                 self.viewport.on_resize(
@@ -176,6 +249,16 @@ impl Render for ViewRsApp {
                     new_size.0,
                     new_size.1,
                 );
+            }
+        }
+        if let Some(anim) = self.zoom_anim.as_ref() {
+            let (z, px_val, py_val, finished) = anim.sample(reduce_motion);
+            let to_mode = anim.to_mode;
+            self.viewport.set_zoom_pan_mode(z, px_val, py_val, to_mode);
+            if finished {
+                self.zoom_anim = None;
+            } else {
+                window.request_animation_frame();
             }
         }
         self.maybe_upgrade_proxy_to_full(window, cx);
@@ -305,7 +388,11 @@ impl Render for ViewRsApp {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up));
 
         let transition_mode = self.settings.transition_mode;
-        let duration_ms = transition_duration_ms(transition_mode);
+        let duration_ms = if reduce_motion {
+            0.0
+        } else {
+            transition_duration_ms(transition_mode)
+        };
         let transition_raw: Option<f32> = if duration_ms <= 0.0 || self.current_image.is_none() {
             self.transition_pending = false;
             self.transition_start = None;
@@ -500,18 +587,17 @@ impl Render for ViewRsApp {
                 stage.cursor_grab()
             };
 
-            let show_nav_buttons = self.files.len() > 1
-                && !self.has_modal_dialog()
-                && !self.frameless_fit_mode
-                && !self.settings.nav_buttons_disabled()
-                && (self.settings.nav_buttons_hide_timeout().is_none() || self.nav_buttons_visible);
-            if show_nav_buttons {
+            if self.nav_fade.is_visible() {
                 let theme = self.theme;
+                let nav_alpha = self.nav_fade.value();
                 stage = stage
                     .child(
                         div()
                             .id("stage-prev-btn")
                             .tooltip(build_tooltip("上一张（←）", theme))
+                            .on_hover(cx.listener(|this, hovered, _, cx| {
+                                this.set_nav_hovered(*hovered, cx);
+                            }))
                             .absolute()
                             .left_4()
                             .w(px(38.0))
@@ -520,8 +606,8 @@ impl Render for ViewRsApp {
                             .bg(rgb(palette.surface_bg))
                             .border_1()
                             .border_color(rgb(palette.border_color))
-                            .opacity(0.72)
-                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .opacity(0.72 * nav_alpha)
+                            .hover(move |s| s.opacity(nav_alpha).bg(rgb(palette.hover_bg)))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -539,6 +625,9 @@ impl Render for ViewRsApp {
                         div()
                             .id("stage-next-btn")
                             .tooltip(build_tooltip("下一张（→）", theme))
+                            .on_hover(cx.listener(|this, hovered, _, cx| {
+                                this.set_nav_hovered(*hovered, cx);
+                            }))
                             .absolute()
                             .right_4()
                             .w(px(38.0))
@@ -547,8 +636,8 @@ impl Render for ViewRsApp {
                             .bg(rgb(palette.surface_bg))
                             .border_1()
                             .border_color(rgb(palette.border_color))
-                            .opacity(0.72)
-                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .opacity(0.72 * nav_alpha)
+                            .hover(move |s| s.opacity(nav_alpha).bg(rgb(palette.hover_bg)))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -607,18 +696,17 @@ impl Render for ViewRsApp {
                         .text_color(rgb(palette.text_muted))
                         .child(err_msg),
                 );
-            let show_nav_buttons = self.files.len() > 1
-                && !self.has_modal_dialog()
-                && !self.frameless_fit_mode
-                && !self.settings.nav_buttons_disabled()
-                && (self.settings.nav_buttons_hide_timeout().is_none() || self.nav_buttons_visible);
-            if show_nav_buttons {
+            if self.nav_fade.is_visible() {
                 let theme = self.theme;
+                let nav_alpha = self.nav_fade.value();
                 err_stage = err_stage
                     .child(
                         div()
                             .id("stage-prev-btn")
                             .tooltip(build_tooltip("上一张（←）", theme))
+                            .on_hover(cx.listener(|this, hovered, _, cx| {
+                                this.set_nav_hovered(*hovered, cx);
+                            }))
                             .absolute()
                             .left_4()
                             .w(px(38.0))
@@ -627,8 +715,8 @@ impl Render for ViewRsApp {
                             .bg(rgb(palette.surface_bg))
                             .border_1()
                             .border_color(rgb(palette.border_color))
-                            .opacity(0.72)
-                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .opacity(0.72 * nav_alpha)
+                            .hover(move |s| s.opacity(nav_alpha).bg(rgb(palette.hover_bg)))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -646,6 +734,9 @@ impl Render for ViewRsApp {
                         div()
                             .id("stage-next-btn")
                             .tooltip(build_tooltip("下一张（→）", theme))
+                            .on_hover(cx.listener(|this, hovered, _, cx| {
+                                this.set_nav_hovered(*hovered, cx);
+                            }))
                             .absolute()
                             .right_4()
                             .w(px(38.0))
@@ -654,8 +745,8 @@ impl Render for ViewRsApp {
                             .bg(rgb(palette.surface_bg))
                             .border_1()
                             .border_color(rgb(palette.border_color))
-                            .opacity(0.72)
-                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .opacity(0.72 * nav_alpha)
+                            .hover(move |s| s.opacity(nav_alpha).bg(rgb(palette.hover_bg)))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -675,19 +766,31 @@ impl Render for ViewRsApp {
             canvas = canvas.child(self.render_empty_state(palette, cx));
         }
 
-        if self.should_show_chrome() {
-            canvas = canvas.child(self.render_top_bar(palette, window.is_fullscreen(), cx));
+        if self.chrome_fade.is_visible() {
+            let chrome_alpha = self.chrome_fade.value();
+            canvas = canvas.child(self.render_top_bar(
+                palette,
+                is_fullscreen,
+                chrome_alpha,
+                chrome_overlay,
+                cx,
+            ));
             if !self.files.is_empty() && self.show_filmstrip && self.files.len() >= 2 {
-                self.advance_filmstrip_animation(window);
-                canvas = canvas.child(self.render_filmstrip(palette, cx));
+                self.advance_filmstrip_animation(window, reduce_motion);
+                canvas = canvas.child(self.render_filmstrip(palette, chrome_alpha, cx));
             } else {
                 self.filmstrip_anim_pos = self.current_index as f32;
                 self.filmstrip_anim_vel = 0.0;
                 self.filmstrip_anim_last_tick = None;
             }
             if !self.files.is_empty() || self.settings.toolbar_position == ToolbarPosition::Bottom {
-                canvas =
-                    canvas.child(self.render_bottom_progress(palette, window.is_fullscreen(), cx));
+                canvas = canvas.child(self.render_bottom_progress(
+                    palette,
+                    is_fullscreen,
+                    chrome_alpha,
+                    chrome_overlay,
+                    cx,
+                ));
             }
         } else {
             self.filmstrip_anim_pos = self.current_index as f32;
@@ -695,8 +798,8 @@ impl Render for ViewRsApp {
             self.filmstrip_anim_last_tick = None;
         }
 
-        if self.show_info && self.metadata.is_some() {
-            canvas = canvas.child(self.render_info_overlay(palette, cx));
+        if self.info_fade.is_visible() && self.metadata.is_some() {
+            canvas = canvas.child(self.render_info_overlay(palette, self.info_fade.value(), cx));
         }
 
         if self.show_print_dialog
@@ -731,41 +834,56 @@ impl Render for ViewRsApp {
             canvas = canvas.child(self.render_rename_dialog(palette, cx));
         }
 
-        if let Some(ref message) = self.toast {
-            canvas = canvas.child(
-                div()
-                    .id("toast-pill")
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.clear_toast(cx);
-                    }))
-                    .absolute()
-                    .bottom(px(if !self.should_show_chrome() {
+        if let Some(toast_state) = self.toast_anim.as_ref() {
+            let (toast_opacity, toast_dy, need_frame, finished) = toast_state.sample(reduce_motion);
+            if finished {
+                self.toast = None;
+                self.toast_anim = None;
+            } else {
+                if need_frame {
+                    window.request_animation_frame();
+                }
+                if let Some(ref message) = self.toast
+                    && toast_opacity > 0.01
+                {
+                    let base_bottom = if !self.chrome_fade.is_visible() {
                         14.0
                     } else if self.show_filmstrip && self.files.len() >= 2 {
                         112.0
                     } else {
                         48.0
-                    }))
-                    .max_w(px(if !self.should_show_chrome() {
-                        (self.viewport_size.0 - 20.0).clamp(140.0, 560.0)
-                    } else {
-                        560.0
-                    }))
-                    .px_4()
-                    .py_2()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .truncate()
-                    .rounded_full()
-                    .bg(rgb(palette.surface_bg))
-                    .border_1()
-                    .border_color(rgb(palette.border_color))
-                    .text_xs()
-                    .text_color(rgb(palette.text_primary))
-                    .child(message.clone()),
-            );
+                    };
+                    canvas = canvas.child(
+                        div()
+                            .id("toast-pill")
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.clear_toast(cx);
+                            }))
+                            .absolute()
+                            .bottom(px(base_bottom + toast_dy))
+                            .max_w(px(if !self.chrome_fade.is_visible() {
+                                (self.viewport_size.0 - 20.0).clamp(140.0, 560.0)
+                            } else {
+                                560.0
+                            }))
+                            .px_4()
+                            .py_2()
+                            .opacity(toast_opacity)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .truncate()
+                            .rounded_full()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .text_xs()
+                            .text_color(rgb(palette.text_primary))
+                            .child(message.clone()),
+                    );
+                }
+            }
         }
 
         canvas

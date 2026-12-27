@@ -72,6 +72,28 @@ impl ViewRsApp {
         status_h + filmstrip_h
     }
 
+    /// 返回当前窗口状态下的工具栏/底部操作栏自动隐藏超时：
+    /// - 窗口模式：严格遵循用户配置（隐藏 / 2秒 / 3秒 / 5秒 / 常驻）；
+    /// - 全屏模式：未禁用工具栏时，即使设为「常驻」也默认 3 秒无操作自动淡出。
+    pub(super) fn effective_toolbar_hide_timeout(&self, is_fullscreen: bool) -> Option<Duration> {
+        if self.settings.toolbar_disabled() {
+            return None;
+        }
+        self.settings
+            .toolbar_hide_timeout()
+            .or_else(|| is_fullscreen.then_some(Duration::from_secs(3)))
+    }
+
+    /// 返回当前窗口状态下的左右翻页按钮自动隐藏超时（全屏下若设为常驻同样 3 秒自动淡出）。
+    pub(super) fn effective_nav_hide_timeout(&self, is_fullscreen: bool) -> Option<Duration> {
+        if self.settings.nav_buttons_disabled() {
+            return None;
+        }
+        self.settings
+            .nav_buttons_hide_timeout()
+            .or_else(|| is_fullscreen.then_some(Duration::from_secs(3)))
+    }
+
     pub(super) fn wake_chrome(&mut self, cx: &mut Context<Self>) {
         if self.settings.toolbar_disabled() || self.frameless_fit_mode {
             if self.chrome_visible {
@@ -85,7 +107,11 @@ impl ViewRsApp {
         if was_hidden {
             cx.notify();
         }
-        if self.settings.toolbar_hide_timeout().is_none() || self.chrome_hide_timer_active {
+        if self
+            .effective_toolbar_hide_timeout(self.is_fullscreen_cached)
+            .is_none()
+            || self.chrome_hide_timer_active
+        {
             return;
         }
         self.chrome_hide_timer_active = true;
@@ -99,7 +125,9 @@ impl ViewRsApp {
                             cx.notify();
                             return None;
                         }
-                        let Some(timeout) = app.settings.toolbar_hide_timeout() else {
+                        let Some(timeout) =
+                            app.effective_toolbar_hide_timeout(app.is_fullscreen_cached)
+                        else {
                             app.chrome_visible = true;
                             app.chrome_hide_timer_active = false;
                             return None;
@@ -108,14 +136,18 @@ impl ViewRsApp {
                             || app.show_info
                             || app.has_modal_dialog()
                             || app.is_dragging
-                            || app.slideshow_active
+                            || app.chrome_hovered
                         {
-                            return Some(Duration::from_millis(500));
+                            if app.chrome_hovered {
+                                app.last_activity = Instant::now();
+                            }
+                            return Some(Duration::from_millis(400));
                         }
                         let elapsed = app.last_activity.elapsed();
                         if elapsed >= timeout {
                             app.chrome_visible = false;
                             app.chrome_hide_timer_active = false;
+                            app.chrome_wake_anchor = app.last_mouse_pos;
                             cx.notify();
                             None
                         } else {
@@ -149,7 +181,11 @@ impl ViewRsApp {
         if was_hidden {
             cx.notify();
         }
-        if self.settings.nav_buttons_hide_timeout().is_none() || self.nav_hide_timer_active {
+        if self
+            .effective_nav_hide_timeout(self.is_fullscreen_cached)
+            .is_none()
+            || self.nav_hide_timer_active
+        {
             return;
         }
         self.nav_hide_timer_active = true;
@@ -163,15 +199,24 @@ impl ViewRsApp {
                             cx.notify();
                             return None;
                         }
-                        let Some(timeout) = app.settings.nav_buttons_hide_timeout() else {
+                        let Some(timeout) =
+                            app.effective_nav_hide_timeout(app.is_fullscreen_cached)
+                        else {
                             app.nav_buttons_visible = true;
                             app.nav_hide_timer_active = false;
                             return None;
                         };
+                        if app.nav_hovered || app.is_dragging {
+                            if app.nav_hovered {
+                                app.last_activity = Instant::now();
+                            }
+                            return Some(Duration::from_millis(400));
+                        }
                         let elapsed = app.last_activity.elapsed();
                         if elapsed >= timeout {
                             app.nav_buttons_visible = false;
                             app.nav_hide_timer_active = false;
+                            app.chrome_wake_anchor = app.last_mouse_pos;
                             cx.notify();
                             None
                         } else {
@@ -436,6 +481,8 @@ impl ViewRsApp {
         &self,
         palette: ThemePalette,
         is_fullscreen: bool,
+        alpha: f32,
+        overlay_slide: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let show_top_tools = self.settings.toolbar_position == ToolbarPosition::Top;
@@ -568,14 +615,23 @@ impl ViewRsApp {
             );
         }
 
+        let top_offset = if overlay_slide {
+            -4.0 * (1.0 - alpha)
+        } else {
+            0.0
+        };
         div()
             .id("top-bar")
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                this.set_chrome_hovered(*hovered, cx);
+            }))
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .absolute()
-            .top_0()
+            .top(px(top_offset))
             .left_0()
             .right_0()
             .h(px(TOP_BAR_HEIGHT))
+            .opacity(alpha)
             .pl(left_pad)
             .pr(right_pad)
             .flex()
@@ -672,6 +728,8 @@ impl ViewRsApp {
         &self,
         palette: ThemePalette,
         is_fullscreen: bool,
+        alpha: f32,
+        overlay_slide: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let tools_at_bottom = self.settings.toolbar_position == ToolbarPosition::Bottom;
@@ -965,15 +1023,24 @@ impl ViewRsApp {
             );
         }
 
+        let bottom_offset = if overlay_slide {
+            -4.0 * (1.0 - alpha)
+        } else {
+            0.0
+        };
         div()
             .id("bottom-status-bar")
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                this.set_chrome_hovered(*hovered, cx);
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .absolute()
             .left_0()
             .right_0()
-            .bottom_0()
+            .bottom(px(bottom_offset))
             .h(px(40.0))
+            .opacity(alpha)
             .px_3()
             .flex()
             .items_center()
@@ -990,11 +1057,17 @@ impl ViewRsApp {
     }
 
     /// 仿 macOS 临界阻尼二阶弹簧推进缩略图焦点位置（速度连续、起停柔和、连按切图自然保留惯性）。
-    pub(super) fn advance_filmstrip_animation(&mut self, window: &mut Window) {
+    pub(super) fn advance_filmstrip_animation(&mut self, window: &mut Window, reduce_motion: bool) {
         const STIFFNESS: f32 = 240.0;
         const DAMPING: f32 = 31.0; // ~2 * sqrt(240)，临界阻尼无生硬过冲
 
         let target = self.current_index as f32;
+        if reduce_motion {
+            self.filmstrip_anim_pos = target;
+            self.filmstrip_anim_vel = 0.0;
+            self.filmstrip_anim_last_tick = None;
+            return;
+        }
         let delta = target - self.filmstrip_anim_pos;
         if delta.abs() < 0.0015 && self.filmstrip_anim_vel.abs() < 0.01 {
             self.filmstrip_anim_pos = target;
@@ -1037,6 +1110,7 @@ impl ViewRsApp {
     pub(super) fn render_filmstrip(
         &self,
         palette: ThemePalette,
+        alpha: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         // 仿 macOS Photos 缩略图条：连续亚像素滑动轨道 + 临界阻尼弹簧 + 选中放大呼吸间距 + 边缘淡入淡出。
@@ -1189,6 +1263,9 @@ impl ViewRsApp {
 
         div()
             .id("filmstrip")
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                this.set_chrome_hovered(*hovered, cx);
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 cx.stop_propagation();
@@ -1205,6 +1282,7 @@ impl ViewRsApp {
             .absolute()
             .bottom(px(46.0))
             .h(px(INNER_H))
+            .opacity(alpha)
             .flex()
             .items_center()
             .child(track)
@@ -1213,6 +1291,7 @@ impl ViewRsApp {
     pub(super) fn render_info_overlay(
         &self,
         palette: ThemePalette,
+        alpha: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(meta) = self.metadata.as_ref() else {
@@ -1225,9 +1304,10 @@ impl ViewRsApp {
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .absolute()
             .top(px(52.0))
-            .right_4()
+            .right(px(16.0 - 6.0 * (1.0 - alpha)))
             .w(px(308.0))
             .max_h(px(540.0))
+            .opacity(alpha)
             .overflow_y_scroll()
             .p_4()
             .flex()

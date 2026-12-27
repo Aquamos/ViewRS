@@ -6,6 +6,7 @@
 mod editor_dialog;
 mod export_dialog;
 mod file_dialogs;
+mod motion;
 mod print_dialog;
 mod render;
 mod settings_dialog;
@@ -26,6 +27,7 @@ use std::time::{Duration, Instant};
 use arboard::{Clipboard, ImageData};
 use gpui::{App, Context, FocusHandle, Focusable, Pixels, Point, RenderImage, Window};
 
+use motion::{FadeState, ToastAnimState, ZoomAnimState};
 pub use theme::ThemeMode;
 use theme::{CropDragMode, SettingsTab, TOAST_ERROR_DURATION, TOAST_INFO_DURATION, TransitionPrev};
 use widgets::{current_viewport_size, sanitize_toast_message};
@@ -65,6 +67,9 @@ pub struct ViewRsApp {
     slideshow_generation: u64,
     chrome_visible: bool,
     chrome_hide_timer_active: bool,
+    chrome_hovered: bool,
+    is_fullscreen_cached: bool,
+    chrome_fade: FadeState,
     peeking_top_bar: bool,
     frameless_fit_mode: bool,
     pre_frameless_size: Option<(f32, f32)>,
@@ -73,6 +78,11 @@ pub struct ViewRsApp {
     pending_frameless_resize: bool,
     nav_buttons_visible: bool,
     nav_hide_timer_active: bool,
+    nav_hovered: bool,
+    nav_fade: FadeState,
+    info_fade: FadeState,
+    chrome_wake_anchor: Option<Point<Pixels>>,
+    zoom_anim: Option<ZoomAnimState>,
     transition_pending: bool,
     transition_start: Option<Instant>,
     transition_dir: i8,
@@ -85,6 +95,7 @@ pub struct ViewRsApp {
     last_mouse_pos: Option<Point<Pixels>>,
     viewport_size: (f32, f32),
     toast: Option<String>,
+    toast_anim: Option<ToastAnimState>,
     toast_seq: u64,
     show_print_dialog: bool,
     print_settings: print::PrintSettings,
@@ -193,6 +204,13 @@ impl ViewRsApp {
             slideshow_generation: 0,
             chrome_visible: !settings.toolbar_disabled(),
             chrome_hide_timer_active: false,
+            chrome_hovered: false,
+            is_fullscreen_cached: false,
+            chrome_fade: FadeState::new(if settings.toolbar_disabled() {
+                0.0
+            } else {
+                1.0
+            }),
             peeking_top_bar: false,
             frameless_fit_mode: false,
             pre_frameless_size: None,
@@ -201,6 +219,15 @@ impl ViewRsApp {
             pending_frameless_resize: false,
             nav_buttons_visible: settings.nav_buttons_hide_secs == 0,
             nav_hide_timer_active: false,
+            nav_hovered: false,
+            nav_fade: FadeState::new(if settings.nav_buttons_hide_secs == 0 {
+                1.0
+            } else {
+                0.0
+            }),
+            info_fade: FadeState::new(0.0),
+            chrome_wake_anchor: None,
+            zoom_anim: None,
             transition_pending: false,
             transition_start: None,
             transition_dir: 0,
@@ -213,6 +240,7 @@ impl ViewRsApp {
             last_mouse_pos: None,
             viewport_size,
             toast: None,
+            toast_anim: None,
             toast_seq: 0,
             show_print_dialog: false,
             print_settings: print::PrintSettings::default(),
@@ -387,29 +415,50 @@ impl ViewRsApp {
 
     fn clear_toast(&mut self, cx: &mut Context<Self>) {
         self.toast_seq = self.toast_seq.wrapping_add(1);
+        self.toast_anim = None;
         if self.toast.take().is_some() {
             cx.notify();
         }
     }
 
     fn show_toast(&mut self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
-        let raw = message.into();
-        let cleaned = sanitize_toast_message(&raw);
-        self.toast_seq = self.toast_seq.wrapping_add(1);
-        let seq = self.toast_seq;
         let duration = if is_error {
             TOAST_ERROR_DURATION
         } else {
             TOAST_INFO_DURATION
         };
+        self.show_toast_with_duration(message, duration, cx);
+    }
+
+    fn show_toast_with_duration(
+        &mut self,
+        message: impl Into<String>,
+        hold_duration: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let raw = message.into();
+        let cleaned = sanitize_toast_message(&raw);
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        let seq = self.toast_seq;
         self.toast = Some(cleaned);
+        self.toast_anim = Some(ToastAnimState::new(hold_duration));
         cx.notify();
 
+        let enter_ms = if cx.reduce_motion() {
+            0
+        } else {
+            motion::TOAST_ENTER_MS as u64
+        };
+        let wake_after = hold_duration + Duration::from_millis(enter_ms);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(duration).await;
+            cx.background_executor().timer(wake_after).await;
             let _ = this.update(cx, |app, cx| {
                 if app.toast_seq == seq {
-                    app.toast = None;
+                    if let Some(anim) = app.toast_anim.as_mut() {
+                        anim.begin_exit();
+                    } else {
+                        app.toast = None;
+                    }
                     cx.notify();
                 }
             });
@@ -558,6 +607,7 @@ impl ViewRsApp {
             meta.load_details(&path);
         }
         if reset_viewport {
+            self.zoom_anim = None;
             self.viewport.reset_fit(
                 decoded.orig_width as f32,
                 decoded.orig_height as f32,
@@ -599,6 +649,7 @@ impl ViewRsApp {
     fn apply_load_error(&mut self, err: &decoder::DecodeError, cx: &mut Context<Self>) {
         let old = self.current_image.take();
         self.loading_preview = None;
+        self.zoom_anim = None;
         self.drop_current_texture_if_replaced(old, None, cx);
         self.flush_evicted_textures(cx);
         self.metadata = None;
@@ -923,7 +974,7 @@ impl ViewRsApp {
     }
 
     fn toggle_slideshow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.mark_active();
+        self.last_activity = Instant::now();
         if self.files.len() <= 1 {
             self.show_toast("至少需要 2 张图片才能播放幻灯片", false, cx);
             return;
@@ -934,9 +985,9 @@ impl ViewRsApp {
 
         if self.slideshow_active {
             let secs = self.settings.slideshow_interval_secs;
-            self.show_toast(
-                format!("幻灯片已开始 · 每 {secs} 秒切换，按 Esc 停止"),
-                false,
+            self.show_toast_with_duration(
+                format!("幻灯片已开始 · 每 {secs} 秒切换"),
+                Duration::from_millis(900),
                 cx,
             );
             cx.spawn_in(window, async move |this, cx| {
@@ -969,7 +1020,7 @@ impl ViewRsApp {
             })
             .detach();
         } else {
-            self.show_toast("已停止幻灯片", false, cx);
+            self.show_toast_with_duration("已停止幻灯片", Duration::from_millis(650), cx);
         }
         cx.notify();
     }
@@ -992,6 +1043,7 @@ impl ViewRsApp {
             .get_or_rotate(&path, &image, next_turns, direction);
         self.rotation_turns = next_turns;
 
+        self.zoom_anim = None;
         let (orig_w, orig_h) = (rotated.orig_width as f32, rotated.orig_height as f32);
         let stage_size = self.stage_size(window);
         if self.frameless_fit_mode {

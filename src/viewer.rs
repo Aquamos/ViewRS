@@ -183,6 +183,41 @@ impl Viewport {
         self.mode = FitMode::FitWindow;
     }
 
+    /// 直接设置缩放倍率、平移量与模式（供可中断离散缩放动画逐帧写入）。
+    pub fn set_zoom_pan_mode(&mut self, zoom: f32, pan_x: f32, pan_y: f32, mode: FitMode) {
+        self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.pan_x = pan_x;
+        self.pan_y = pan_y;
+        self.mode = mode;
+    }
+
+    /// 在「适应窗口」与「1:1 实际尺寸」之间切换，放大至 `1:1` 时锚定鼠标光标所在像素点。
+    #[allow(clippy::too_many_arguments)]
+    pub fn toggle_fit_or_actual_at(
+        &mut self,
+        cursor_x: f32,
+        cursor_y: f32,
+        img_w: f32,
+        img_h: f32,
+        view_w: f32,
+        view_h: f32,
+    ) {
+        match self.mode {
+            FitMode::ActualSize => self.reset_fit(img_w, img_h, view_w, view_h),
+            FitMode::FitWindow | FitMode::Manual => {
+                let old_zoom = self.zoom.max(MIN_ZOOM);
+                let rel_x = cursor_x - view_w * 0.5;
+                let rel_y = cursor_y - view_h * 0.5;
+                let ratio = 1.0 / old_zoom;
+                self.pan_x = rel_x - (rel_x - self.pan_x) * ratio;
+                self.pan_y = rel_y - (rel_y - self.pan_y) * ratio;
+                self.zoom = 1.0;
+                self.mode = FitMode::ActualSize;
+                self.clamp_pan(img_w, img_h, view_w, view_h);
+            }
+        }
+    }
+
     /// 在「适应窗口」与「1:1 实际尺寸」之间切换。
     pub fn toggle_fit_or_actual(&mut self, img_w: f32, img_h: f32, view_w: f32, view_h: f32) {
         match self.mode {
@@ -429,5 +464,24 @@ mod tests {
             Viewport::frameless_window_bounds(Some((100, 100, 900, 700)), 2400, 1400, work, false),
             (0, 0, 1920, 1040)
         );
+    }
+
+    #[test]
+    fn toggle_fit_or_actual_at_anchors_cursor_pixel_and_clamps() {
+        let mut vp = Viewport::new();
+        let (img_w, img_h) = (2400.0, 1600.0);
+        let (view_w, view_h) = (1200.0, 800.0);
+        vp.reset_fit(img_w, img_h, view_w, view_h);
+        // 双击右侧偏上区域（cursor_x = 900, cursor_y = 200），放大至 1:1 后应向左下方偏移以保光标焦点
+        vp.toggle_fit_or_actual_at(900.0, 200.0, img_w, img_h, view_w, view_h);
+        assert_eq!(vp.mode(), FitMode::ActualSize);
+        assert!((vp.zoom() - 1.0).abs() < 1e-5);
+        assert!(vp.pan_x() < 0.0);
+        assert!(vp.pan_y() > 0.0);
+        // 再次切换应严格复位适应窗口并归零平移
+        vp.toggle_fit_or_actual_at(900.0, 200.0, img_w, img_h, view_w, view_h);
+        assert_eq!(vp.mode(), FitMode::FitWindow);
+        assert_eq!(vp.pan_x(), 0.0);
+        assert_eq!(vp.pan_y(), 0.0);
     }
 }

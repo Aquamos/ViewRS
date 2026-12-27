@@ -1,7 +1,7 @@
 //! 视口缩放/适应、无边框贴合置顶模式、键鼠手势输入与窗口置顶控制。
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollDelta, ScrollEvent,
@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use super::ViewRsApp;
+use super::motion::{CHROME_WAKE_DEADZONE_PX, ZoomAnimState};
 use super::theme::TOP_BAR_HEIGHT;
 use crate::decoder::{self, Rotation};
 use crate::settings::WheelAction;
@@ -125,6 +126,7 @@ impl ViewRsApp {
         self.frameless_fit_mode = true;
         self.pending_frameless_resize = false;
         self.show_info = false;
+        self.zoom_anim = None;
         self.viewport_size = (target_w, target_h);
         self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
         self.apply_window_bounds(
@@ -147,6 +149,7 @@ impl ViewRsApp {
         self.frameless_fit_mode = false;
         self.pending_frameless_resize = false;
         self.frameless_budget_size = None;
+        self.zoom_anim = None;
         if let Some((prev_w, prev_h)) = self.pre_frameless_size.take() {
             self.apply_window_bounds(prev_w, prev_h, false, false, window, cx);
             let bottom_inset = self.bottom_stage_inset(window.is_fullscreen());
@@ -309,6 +312,52 @@ impl ViewRsApp {
         }
     }
 
+    /// 将离散缩放变更包装为 180ms 强 ease-out 可中断过渡（遵循 `cx.reduce_motion()`）。
+    fn animate_zoom_from(
+        &mut self,
+        from_zoom: f32,
+        from_pan_x: f32,
+        from_pan_y: f32,
+        cx: &Context<Self>,
+    ) {
+        let to_zoom = self.viewport.zoom();
+        let to_pan_x = self.viewport.pan_x();
+        let to_pan_y = self.viewport.pan_y();
+        let to_mode = self.viewport.mode();
+        if let Some(anim) = ZoomAnimState::start(
+            from_zoom,
+            from_pan_x,
+            from_pan_y,
+            to_zoom,
+            to_pan_x,
+            to_pan_y,
+            to_mode,
+            cx.reduce_motion(),
+        ) {
+            self.viewport
+                .set_zoom_pan_mode(from_zoom, from_pan_x, from_pan_y, to_mode);
+            self.zoom_anim = Some(anim);
+        } else {
+            self.zoom_anim = None;
+        }
+    }
+
+    pub(super) fn set_chrome_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.chrome_hovered = hovered;
+        self.last_activity = Instant::now();
+        if !hovered {
+            self.wake_chrome(cx);
+        }
+    }
+
+    pub(super) fn set_nav_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.nav_hovered = hovered;
+        self.last_activity = Instant::now();
+        if !hovered {
+            self.wake_nav_buttons(cx);
+        }
+    }
+
     pub(super) fn set_fit_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_active();
         if self.frameless_fit_mode {
@@ -319,12 +368,18 @@ impl ViewRsApp {
         let Some(image) = self.current_image.as_ref() else {
             return;
         };
+        let (from_zoom, from_pan_x, from_pan_y) = (
+            self.viewport.zoom(),
+            self.viewport.pan_x(),
+            self.viewport.pan_y(),
+        );
         self.viewport.reset_fit(
             image.orig_width as f32,
             image.orig_height as f32,
             self.viewport_size.0,
             self.viewport_size.1,
         );
+        self.animate_zoom_from(from_zoom, from_pan_x, from_pan_y, cx);
         cx.notify();
     }
 
@@ -337,6 +392,11 @@ impl ViewRsApp {
         let Some(image) = self.current_image.as_ref() else {
             return;
         };
+        let (from_zoom, from_pan_x, from_pan_y) = (
+            self.viewport.zoom(),
+            self.viewport.pan_x(),
+            self.viewport.pan_y(),
+        );
         let (orig_w, orig_h) = (image.orig_width as f32, image.orig_height as f32);
         self.viewport
             .reset_fit(orig_w, orig_h, self.viewport_size.0, self.viewport_size.1);
@@ -346,6 +406,7 @@ impl ViewRsApp {
             self.viewport_size.0,
             self.viewport_size.1,
         );
+        self.animate_zoom_from(from_zoom, from_pan_x, from_pan_y, cx);
         self.maybe_upgrade_proxy_to_full(window, cx);
         cx.notify();
     }
@@ -360,6 +421,11 @@ impl ViewRsApp {
         let Some(image) = self.current_image.as_ref() else {
             return;
         };
+        let (from_zoom, from_pan_x, from_pan_y) = (
+            self.viewport.zoom(),
+            self.viewport.pan_x(),
+            self.viewport.pan_y(),
+        );
         match self.viewport.mode() {
             FitMode::ActualSize => {
                 self.enter_frameless_fit(window, cx);
@@ -372,6 +438,7 @@ impl ViewRsApp {
                     self.viewport_size.0,
                     self.viewport_size.1,
                 );
+                self.animate_zoom_from(from_zoom, from_pan_x, from_pan_y, cx);
                 self.show_toast("适应窗口", false, cx);
                 cx.notify();
                 return;
@@ -384,23 +451,38 @@ impl ViewRsApp {
             self.viewport_size.0,
             self.viewport_size.1,
         );
+        self.animate_zoom_from(from_zoom, from_pan_x, from_pan_y, cx);
         self.maybe_upgrade_proxy_to_full(window, cx);
         self.show_toast("实际尺寸 1:1 · 再点进入无边框贴图", false, cx);
         cx.notify();
     }
 
-    fn toggle_fit_actual_two_state(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn toggle_fit_actual_two_state(
+        &mut self,
+        cursor_x: f32,
+        cursor_y: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.mark_active();
         self.viewport_size = self.stage_size(window);
         let Some(image) = self.current_image.as_ref() else {
             return;
         };
-        self.viewport.toggle_fit_or_actual(
+        let (from_zoom, from_pan_x, from_pan_y) = (
+            self.viewport.zoom(),
+            self.viewport.pan_x(),
+            self.viewport.pan_y(),
+        );
+        self.viewport.toggle_fit_or_actual_at(
+            cursor_x,
+            cursor_y,
             image.orig_width as f32,
             image.orig_height as f32,
             self.viewport_size.0,
             self.viewport_size.1,
         );
+        self.animate_zoom_from(from_zoom, from_pan_x, from_pan_y, cx);
         self.maybe_upgrade_proxy_to_full(window, cx);
         cx.notify();
     }
@@ -411,6 +493,20 @@ impl ViewRsApp {
         let Some(image) = self.current_image.as_ref() else {
             return;
         };
+        let (from_zoom, from_pan_x, from_pan_y) = (
+            self.viewport.zoom(),
+            self.viewport.pan_x(),
+            self.viewport.pan_y(),
+        );
+        // 连续点击 +/- 时基于上一次动画的目标倍率累加，保证连点不丢步进且从当前位置顺滑接续。
+        if let Some(prev_anim) = self.zoom_anim.take() {
+            self.viewport.set_zoom_pan_mode(
+                prev_anim.to_zoom,
+                prev_anim.to_pan_x,
+                prev_anim.to_pan_y,
+                prev_anim.to_mode,
+            );
+        }
         let (view_w, view_h) = self.viewport_size;
         self.viewport.zoom_at(
             factor,
@@ -421,6 +517,7 @@ impl ViewRsApp {
             view_w,
             view_h,
         );
+        self.animate_zoom_from(from_zoom, from_pan_x, from_pan_y, cx);
         self.maybe_upgrade_proxy_to_full(window, cx);
         cx.notify();
     }
@@ -431,7 +528,7 @@ impl ViewRsApp {
         if self.slideshow_active {
             self.slideshow_active = false;
             self.slideshow_generation = self.slideshow_generation.wrapping_add(1);
-            self.show_toast("已停止幻灯片", false, cx);
+            self.show_toast_with_duration("已停止幻灯片", Duration::from_millis(650), cx);
             return;
         }
         if self.show_print_dialog {
@@ -515,6 +612,8 @@ impl ViewRsApp {
         let Some(image) = self.current_image.as_ref() else {
             return;
         };
+        // 触控板双指捏合始终 1:1 零延迟直驱，立即打断任何离散缩放过渡。
+        self.zoom_anim = None;
         let stage_top = if self.chrome_is_overlay(window.is_fullscreen()) {
             0.0
         } else {
@@ -589,6 +688,7 @@ impl ViewRsApp {
             return;
         }
         self.wheel_flip_accum = 0.0;
+        self.zoom_anim = None;
         let step = self.settings.wheel_zoom_factor();
         let factor = if is_pixels {
             step.powf((raw_y / 48.0).clamp(-3.0, 3.0))
@@ -677,7 +777,14 @@ impl ViewRsApp {
             if self.frameless_fit_mode {
                 self.exit_frameless_fit(window, true, cx);
             } else {
-                self.toggle_fit_actual_two_state(window, cx);
+                let stage_top = if self.chrome_is_overlay(window.is_fullscreen()) {
+                    0.0
+                } else {
+                    TOP_BAR_HEIGHT
+                };
+                let stage_y =
+                    (f32::from(event.position.y) - stage_top).clamp(0.0, self.viewport_size.1);
+                self.toggle_fit_actual_two_state(f32::from(event.position.x), stage_y, window, cx);
             }
             return;
         }
@@ -686,6 +793,7 @@ impl ViewRsApp {
             return;
         }
         if self.current_image.is_some() {
+            self.zoom_anim = None;
             self.is_dragging = true;
             self.last_mouse_pos = Some(event.position);
             cx.notify();
@@ -716,27 +824,52 @@ impl ViewRsApp {
             self.peeking_top_bar = false;
             peek_changed = true;
         }
-        self.mark_active();
-        if !self.has_modal_dialog() {
-            self.wake_chrome(cx);
-            self.wake_nav_buttons(cx);
-        }
+
         if self.is_dragging
-            && let (Some(prev), Some(image)) = (self.last_mouse_pos, self.current_image.as_ref())
+            && let (Some(prev), Some((orig_w, orig_h))) = (
+                self.last_mouse_pos,
+                self.current_image
+                    .as_ref()
+                    .map(|img| (img.orig_width as f32, img.orig_height as f32)),
+            )
         {
+            self.mark_active();
             let dx = f32::from(event.position.x - prev.x);
             let dy = f32::from(event.position.y - prev.y);
             self.viewport.pan_by(
                 dx,
                 dy,
-                image.orig_width as f32,
-                image.orig_height as f32,
+                orig_w,
+                orig_h,
                 self.viewport_size.0,
                 self.viewport_size.1,
             );
             self.last_mouse_pos = Some(event.position);
             cx.notify();
             return;
+        }
+
+        // >= 5px 唤醒死区：工具栏或翻页按钮已自动隐藏时，忽略微小鼠标抖动避免误唤醒。
+        let chrome_sleeping =
+            !self.chrome_visible && !self.settings.toolbar_disabled() && !self.frameless_fit_mode;
+        let nav_sleeping = !self.nav_buttons_visible
+            && !self.settings.nav_buttons_disabled()
+            && self.files.len() > 1;
+        if (chrome_sleeping || nav_sleeping) && !peek_changed && !self.has_modal_dialog() {
+            let anchor = *self.chrome_wake_anchor.get_or_insert(event.position);
+            let dx = f32::from(event.position.x - anchor.x);
+            let dy = f32::from(event.position.y - anchor.y);
+            if dx.hypot(dy) < CHROME_WAKE_DEADZONE_PX {
+                self.last_mouse_pos = Some(event.position);
+                return;
+            }
+            self.chrome_wake_anchor = None;
+        }
+
+        self.mark_active();
+        if !self.has_modal_dialog() {
+            self.wake_chrome(cx);
+            self.wake_nav_buttons(cx);
         }
         self.last_mouse_pos = Some(event.position);
         if was_hidden || peek_changed {

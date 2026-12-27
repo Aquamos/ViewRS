@@ -318,6 +318,16 @@ impl ViewRsApp {
         }
         app.schedule_auto_update_check(cx);
 
+        let weak = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            if let Some(entity) = weak.upgrade() {
+                entity.update(cx, |app, _cx| {
+                    app.save_window_state(window);
+                });
+            }
+            true
+        });
+
         window.focus(&app.focus_handle, cx);
         app
     }

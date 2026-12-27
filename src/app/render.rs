@@ -15,10 +15,10 @@ use super::theme::{TOP_BAR_HEIGHT, ThemeMode, ThemePalette, transition_duration_
 use super::widgets::build_tooltip;
 use crate::actions::{
     ActualSize, CopyImage, Escape, FirstImage, FitWindow, LastImage, NextImage, OpenAssociations,
-    OpenEditor, OpenExport, OpenFile, OpenFolder, PrevImage, PrintImage, RenameFile, RotateCcw,
-    RotateCw, ToggleAlwaysOnTop, ToggleAnimation, ToggleCheckerboard, ToggleFilmstrip,
-    ToggleFitOrActual, ToggleFramelessFit, ToggleFullscreen, ToggleInfo, ToggleSlideshow,
-    ToggleTheme, TrashImage, ZoomIn, ZoomOut,
+    OpenEditor, OpenExport, OpenExternalEditor, OpenFile, OpenFolder, PrevImage, PrintImage,
+    RenameFile, RotateCcw, RotateCw, ToggleAlwaysOnTop, ToggleAnimation, ToggleCheckerboard,
+    ToggleFilmstrip, ToggleFitOrActual, ToggleFramelessFit, ToggleFullscreen, ToggleInfo,
+    ToggleSlideshow, ToggleTheme, TrashImage, ZoomIn, ZoomOut,
 };
 use crate::cache::THUMBNAIL_MAX_EDGE;
 use crate::decoder::Rotation;
@@ -443,6 +443,11 @@ impl Render for ViewRsApp {
                     this.open_editor_dialog(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &OpenExternalEditor, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.open_with_system_chooser(w, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenAssociations, _, cx| {
                 if !this.has_modal_dialog() {
                     this.open_assoc_dialog(cx);
@@ -470,6 +475,7 @@ impl Render for ViewRsApp {
             .on_pinch(cx.listener(Self::on_pinch))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))

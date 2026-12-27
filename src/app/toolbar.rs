@@ -705,7 +705,10 @@ impl ViewRsApp {
                         WindowControlArea::Close,
                         palette,
                         true,
-                        cx.listener(|_, _, w, _| w.remove_window()),
+                        cx.listener(|this, _, w, _| {
+                            this.save_window_state(w);
+                            w.remove_window();
+                        }),
                     )),
             );
         }

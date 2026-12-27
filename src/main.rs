@@ -1,4 +1,4 @@
-//! ViewRS v0.2.35 — 极简跨平台 GPU 加速图片查看器入口。
+//! ViewRS v0.2.36 — 极简跨平台 GPU 加速图片查看器入口。
 
 // Windows Release 构建使用 GUI 子系统，避免双击启动时弹出空白控制台黑框。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -32,6 +32,48 @@ use gpui_platform::application;
 
 use crate::app::ViewRsApp;
 use crate::assets::EmbeddedAssets;
+use crate::settings::{SavedWindowBounds, StartupWindowMode};
+
+fn resolve_startup_window_bounds(
+    mode: StartupWindowMode,
+    saved: Option<SavedWindowBounds>,
+    cx: &App,
+) -> WindowBounds {
+    let default_bounds = Bounds::centered(None, size(px(1240.0), px(780.0)), cx);
+    match mode {
+        StartupWindowMode::Normal => WindowBounds::Windowed(default_bounds),
+        StartupWindowMode::Maximized => WindowBounds::Maximized(default_bounds),
+        StartupWindowMode::Fullscreen => WindowBounds::Fullscreen(default_bounds),
+        StartupWindowMode::Remember => {
+            let Some(saved) = saved else {
+                return WindowBounds::Windowed(default_bounds);
+            };
+            let bounds = Bounds::new(
+                point(px(saved.x as f32), px(saved.y as f32)),
+                size(px(saved.w.max(320) as f32), px(saved.h.max(240) as f32)),
+            );
+            // 确保上次记录的窗口至少有 80×80 逻辑像素落在任一当前已连接显示器内，避免拔掉副屏后窗口跑到屏幕外。
+            let visible_on_any_display = cx.displays().iter().any(|d| {
+                let db = d.bounds();
+                let inter_l = f32::from(bounds.left()).max(f32::from(db.left()));
+                let inter_t = f32::from(bounds.top()).max(f32::from(db.top()));
+                let inter_r = f32::from(bounds.right()).min(f32::from(db.right()));
+                let inter_b = f32::from(bounds.bottom()).min(f32::from(db.bottom()));
+                (inter_r - inter_l) >= 80.0 && (inter_b - inter_t) >= 80.0
+            });
+            let safe_bounds = if visible_on_any_display {
+                bounds
+            } else {
+                default_bounds
+            };
+            if saved.maximized {
+                WindowBounds::Maximized(safe_bounds)
+            } else {
+                WindowBounds::Windowed(safe_bounds)
+            }
+        }
+    }
+}
 
 /// 桥接平台层 `on_open_urls`（macOS Finder 双击 / `open`）与已创建的 GPUI 窗口。
 struct OpenUrlBridge {
@@ -160,9 +202,14 @@ fn main() {
     app.run(move |cx: &mut App| {
         actions::register_keybindings(cx);
 
-        let bounds = Bounds::centered(None, size(px(1240.0), px(780.0)), cx);
+        let startup_settings = settings::load_settings();
+        let window_bounds = resolve_startup_window_bounds(
+            startup_settings.startup_window_mode,
+            startup_settings.saved_window_bounds,
+            cx,
+        );
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(window_bounds),
             titlebar: Some(TitlebarOptions {
                 title: Some("ViewRS".into()),
                 appears_transparent: true,

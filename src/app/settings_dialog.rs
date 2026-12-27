@@ -207,7 +207,30 @@ impl ViewRsApp {
         self.settings.dark_theme = self.theme == ThemeMode::Dark;
         self.settings.show_checkerboard = self.show_checkerboard;
         self.settings.show_filmstrip = self.show_filmstrip;
-        settings::save_settings(self.settings);
+        settings::save_settings(&self.settings);
+    }
+
+    /// 记录当前窗口位置、尺寸与最大化状态到 `settings.ini`（无边框贴图与全屏下不覆盖常规窗口记忆）。
+    pub(super) fn save_window_state(&mut self, window: &gpui::Window) {
+        if self.frameless_fit_mode || window.is_fullscreen() {
+            return;
+        }
+        let wb = window.window_bounds();
+        let (bounds, maximized) = match wb {
+            gpui::WindowBounds::Windowed(b) => (b, false),
+            gpui::WindowBounds::Maximized(b) => (b, true),
+            gpui::WindowBounds::Fullscreen(_) => return,
+        };
+        let w = f32::from(bounds.size.width).round().max(320.0) as u32;
+        let h = f32::from(bounds.size.height).round().max(240.0) as u32;
+        self.settings.saved_window_bounds = Some(settings::SavedWindowBounds {
+            x: f32::from(bounds.origin.x).round() as i32,
+            y: f32::from(bounds.origin.y).round() as i32,
+            w,
+            h,
+            maximized,
+        });
+        self.persist_settings();
     }
 
     pub(super) fn reset_settings_to_default(&mut self, cx: &mut Context<Self>) {
@@ -215,7 +238,7 @@ impl ViewRsApp {
         self.theme = ThemeMode::Dark;
         self.show_checkerboard = self.settings.show_checkerboard;
         self.show_filmstrip = self.settings.show_filmstrip;
-        settings::save_settings(self.settings);
+        settings::save_settings(&self.settings);
         let locale = self.locale();
         self.show_toast(
             locale.pick(

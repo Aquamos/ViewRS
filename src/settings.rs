@@ -192,8 +192,151 @@ impl TransitionMode {
     }
 }
 
-/// ViewRS 持久化用户偏好设置。
+/// 鼠标中键点击画布时的默认行为。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MiddleClickAction {
+    /// 不执行操作（默认，避免误触关闭）。
+    #[default]
+    None,
+    /// 在适应窗口 / 1:1 实际尺寸 / 无边框贴图之间切换。
+    ToggleFitActual,
+    /// 关闭当前窗口。
+    CloseWindow,
+}
+
+impl MiddleClickAction {
+    pub const ALL: &'static [Self] = &[Self::None, Self::ToggleFitActual, Self::CloseWindow];
+
+    #[must_use]
+    pub const fn label(self, locale: Locale) -> &'static str {
+        match self {
+            Self::None => locale.pick("无", "無", "None", "なし"),
+            Self::ToggleFitActual => locale.pick("1:1 切换", "1:1 切換", "1:1 Toggle", "1:1 切替"),
+            Self::CloseWindow => {
+                locale.pick("关闭窗口", "關閉視窗", "Close Window", "ウィンドウを閉じる")
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::ToggleFitActual => "toggle_fit",
+            Self::CloseWindow => "close",
+        }
+    }
+
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Self::None),
+            "toggle_fit" | "fit" => Some(Self::ToggleFitActual),
+            "close" | "close_window" => Some(Self::CloseWindow),
+            _ => None,
+        }
+    }
+}
+
+/// 应用启动时的窗口状态模式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StartupWindowMode {
+    /// 记住上次关闭时的窗口位置、大小与最大化状态。
+    #[default]
+    Remember,
+    /// 每次以默认居中尺寸打开。
+    Normal,
+    /// 每次以最大化窗口打开。
+    Maximized,
+    /// 每次以全屏模式打开。
+    Fullscreen,
+}
+
+impl StartupWindowMode {
+    pub const ALL: &'static [Self] = &[
+        Self::Remember,
+        Self::Normal,
+        Self::Maximized,
+        Self::Fullscreen,
+    ];
+
+    #[must_use]
+    pub const fn label(self, locale: Locale) -> &'static str {
+        match self {
+            Self::Remember => locale.pick("记住上次", "記住上次", "Remember", "前回を記憶"),
+            Self::Normal => locale.pick("默认", "預設", "Default", "標準"),
+            Self::Maximized => locale.pick("最大化", "最大化", "Maximized", "最大化"),
+            Self::Fullscreen => locale.pick("全屏", "全螢幕", "Fullscreen", "全画面"),
+        }
+    }
+
+    #[must_use]
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Remember => "remember",
+            Self::Normal => "normal",
+            Self::Maximized => "maximized",
+            Self::Fullscreen => "fullscreen",
+        }
+    }
+
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "remember" => Some(Self::Remember),
+            "normal" | "default" => Some(Self::Normal),
+            "maximized" | "max" => Some(Self::Maximized),
+            "fullscreen" | "full" => Some(Self::Fullscreen),
+            _ => None,
+        }
+    }
+}
+
+/// 持久化记录的上次窗口矩形（逻辑像素）与最大化状态。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedWindowBounds {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub maximized: bool,
+}
+
+impl SavedWindowBounds {
+    #[must_use]
+    pub fn to_ini_value(self) -> String {
+        format!(
+            "{},{},{},{},{}",
+            self.x,
+            self.y,
+            self.w.max(320),
+            self.h.max(240),
+            if self.maximized { 1 } else { 0 }
+        )
+    }
+
+    #[must_use]
+    pub fn from_ini_value(raw: &str) -> Option<Self> {
+        let mut parts = raw.trim().split(',');
+        let x = parts.next()?.trim().parse::<i32>().ok()?;
+        let y = parts.next()?.trim().parse::<i32>().ok()?;
+        let w = parts.next()?.trim().parse::<u32>().ok()?.clamp(320, 16384);
+        let h = parts.next()?.trim().parse::<u32>().ok()?.clamp(240, 16384);
+        let maximized = parts
+            .next()
+            .is_some_and(|v| matches!(v.trim(), "1" | "true"));
+        Some(Self {
+            x,
+            y,
+            w,
+            h,
+            maximized,
+        })
+    }
+}
+
+/// ViewRS 持久化用户偏好设置。
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSettings {
     /// 是否使用深色主题（`false` 为浅色主题）。
     pub dark_theme: bool,
@@ -223,8 +366,14 @@ pub struct AppSettings {
     pub transition_mode: TransitionMode,
     /// 鼠标滚轮默认行为（缩放 / 切图）。
     pub wheel_action: WheelAction,
+    /// 鼠标中键点击行为（无 / 1:1 切换 / 关闭窗口）。
+    pub middle_click_action: MiddleClickAction,
     /// 操作工具栏位置（顶部 / 底部）。
     pub toolbar_position: ToolbarPosition,
+    /// 启动时的窗口状态（记住上次 / 默认 / 最大化 / 全屏）。
+    pub startup_window_mode: StartupWindowMode,
+    /// 上次关闭时记录的窗口位置与尺寸。
+    pub saved_window_bounds: Option<SavedWindowBounds>,
     /// 启动后延迟 1 分钟静默自动检查更新。
     pub auto_check_updates: bool,
     /// 界面语言偏好（默认跟随系统）。
@@ -248,7 +397,10 @@ impl Default for AppSettings {
             nav_buttons_hide_secs: 3,
             transition_mode: TransitionMode::Fade,
             wheel_action: WheelAction::Zoom,
+            middle_click_action: MiddleClickAction::None,
             toolbar_position: ToolbarPosition::Top,
+            startup_window_mode: StartupWindowMode::Remember,
+            saved_window_bounds: None,
             auto_check_updates: true,
             language: LanguagePref::Auto,
         }
@@ -258,25 +410,25 @@ impl Default for AppSettings {
 impl AppSettings {
     /// 返回滚轮放大的倍率因子（例如 `12` → `1.12`）。
     #[must_use]
-    pub fn wheel_zoom_factor(self) -> f32 {
+    pub fn wheel_zoom_factor(&self) -> f32 {
         1.0 + f32::from(self.wheel_zoom_percent.clamp(5, 50)) / 100.0
     }
 
     /// 返回幻灯片播放间隔 `Duration`。
     #[must_use]
-    pub fn slideshow_interval(self) -> Duration {
+    pub fn slideshow_interval(&self) -> Duration {
         Duration::from_secs(self.slideshow_interval_secs.clamp(1, 60))
     }
 
     /// 返回工具栏是否已设为完全不显示。
     #[must_use]
-    pub const fn toolbar_disabled(self) -> bool {
+    pub const fn toolbar_disabled(&self) -> bool {
         self.toolbar_hide_secs == TOOLBAR_HIDE_OFF
     }
 
     /// 返回工具栏自动隐藏超时；返回 `None` 表示常驻或已关闭显示。
     #[must_use]
-    pub fn toolbar_hide_timeout(self) -> Option<Duration> {
+    pub fn toolbar_hide_timeout(&self) -> Option<Duration> {
         if self.toolbar_hide_secs == 0 || self.toolbar_disabled() {
             None
         } else {
@@ -286,13 +438,13 @@ impl AppSettings {
 
     /// 返回左右切换按钮是否已设为完全不显示。
     #[must_use]
-    pub const fn nav_buttons_disabled(self) -> bool {
+    pub const fn nav_buttons_disabled(&self) -> bool {
         self.nav_buttons_hide_secs == NAV_BUTTONS_OFF
     }
 
     /// 返回左右切换按钮自动隐藏超时；返回 `None` 表示常驻不隐藏或已关闭显示。
     #[must_use]
-    pub fn nav_buttons_hide_timeout(self) -> Option<Duration> {
+    pub fn nav_buttons_hide_timeout(&self) -> Option<Duration> {
         if self.nav_buttons_hide_secs == 0 || self.nav_buttons_disabled() {
             None
         } else {
@@ -302,7 +454,7 @@ impl AppSettings {
 
     /// 序列化为简洁易读的 `key=value` 文本。
     #[must_use]
-    pub fn to_ini(self) -> String {
+    pub fn to_ini(&self) -> String {
         let toolbar_hide = if self.toolbar_disabled() {
             "off".to_owned()
         } else {
@@ -313,6 +465,9 @@ impl AppSettings {
         } else {
             self.nav_buttons_hide_secs.to_string()
         };
+        let saved_bounds = self
+            .saved_window_bounds
+            .map_or_else(String::new, SavedWindowBounds::to_ini_value);
         format!(
             "# ViewRS User Settings\n\
              dark_theme={}\n\
@@ -329,7 +484,10 @@ impl AppSettings {
              nav_buttons_hide_secs={}\n\
              transition_mode={}\n\
              wheel_action={}\n\
+             middle_click_action={}\n\
              toolbar_position={}\n\
+             startup_window_mode={}\n\
+             window_bounds={}\n\
              auto_check_updates={}\n\
              language={}\n",
             self.dark_theme,
@@ -346,7 +504,10 @@ impl AppSettings {
             nav_hide,
             self.transition_mode.as_key(),
             self.wheel_action.as_key(),
+            self.middle_click_action.as_key(),
             self.toolbar_position.as_key(),
+            self.startup_window_mode.as_key(),
+            saved_bounds,
             self.auto_check_updates,
             self.language.as_key(),
         )
@@ -448,10 +609,23 @@ impl AppSettings {
                         s.wheel_action = a;
                     }
                 }
+                "middle_click_action" => {
+                    if let Some(a) = MiddleClickAction::from_key(val) {
+                        s.middle_click_action = a;
+                    }
+                }
                 "toolbar_position" => {
                     if let Some(p) = ToolbarPosition::from_key(val) {
                         s.toolbar_position = p;
                     }
+                }
+                "startup_window_mode" => {
+                    if let Some(m) = StartupWindowMode::from_key(val) {
+                        s.startup_window_mode = m;
+                    }
+                }
+                "window_bounds" => {
+                    s.saved_window_bounds = SavedWindowBounds::from_ini_value(val);
                 }
                 "auto_check_updates" => {
                     if let Ok(b) = val.parse::<bool>() {
@@ -515,7 +689,7 @@ pub fn load_settings() -> AppSettings {
 }
 
 /// 将设置静默保存到磁盘（自动创建父目录）。
-pub fn save_settings(settings: AppSettings) {
+pub fn save_settings(settings: &AppSettings) {
     let Some(path) = settings_file_path() else {
         return;
     };
@@ -546,7 +720,16 @@ mod tests {
             nav_buttons_hide_secs: 5,
             transition_mode: TransitionMode::Slide,
             wheel_action: WheelAction::Navigate,
+            middle_click_action: MiddleClickAction::CloseWindow,
             toolbar_position: ToolbarPosition::Bottom,
+            startup_window_mode: StartupWindowMode::Maximized,
+            saved_window_bounds: Some(SavedWindowBounds {
+                x: 120,
+                y: 80,
+                w: 1400,
+                h: 900,
+                maximized: false,
+            }),
             auto_check_updates: false,
             language: LanguagePref::JaJp,
         };

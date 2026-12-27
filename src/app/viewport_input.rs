@@ -12,7 +12,7 @@ use super::ViewRsApp;
 use super::motion::{CHROME_WAKE_DEADZONE_PX, ZoomAnimState};
 use super::theme::TOP_BAR_HEIGHT;
 use crate::decoder::{self, Rotation};
-use crate::settings::WheelAction;
+use crate::settings::{MiddleClickAction, WheelAction};
 use crate::viewer::{FitMode, Viewport};
 
 impl ViewRsApp {
@@ -840,6 +840,28 @@ impl ViewRsApp {
             let draw_h = img.orig_height as f32 * self.viewport.zoom();
             draw_w > self.viewport_size.0 + 0.5 || draw_h > self.viewport_size.1 + 0.5
         })
+    }
+
+    pub(super) fn on_middle_mouse_down(
+        &mut self,
+        _event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mark_active();
+        if self.has_modal_dialog() || self.context_menu_pos.is_some() {
+            return;
+        }
+        match self.settings.middle_click_action {
+            MiddleClickAction::None => {}
+            MiddleClickAction::ToggleFitActual => {
+                self.toggle_fit_actual(window, cx);
+            }
+            MiddleClickAction::CloseWindow => {
+                self.save_window_state(window);
+                window.remove_window();
+            }
+        }
     }
 
     pub(super) fn on_right_mouse_down(

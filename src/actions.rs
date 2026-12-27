@@ -61,6 +61,8 @@ actions!(
         OpenExport,
         /// 打开轻量编辑 / 裁剪弹窗（Ctrl/Cmd+E）。
         OpenEditor,
+        /// 使用已配置的外部程序打开当前图片（Alt+E / ⌥E）。
+        OpenExternalEditor,
         /// 打开默认应用 / 文件关联配置弹窗（Ctrl/Cmd+,）。
         OpenAssociations,
         /// 就地重命名当前图片（F2）。
@@ -138,6 +140,7 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("space", ToggleAnimation, context),
         KeyBinding::new(sec!("s"), OpenExport, context),
         KeyBinding::new(sec!("e"), OpenEditor, context),
+        KeyBinding::new("alt-e", OpenExternalEditor, context),
         KeyBinding::new(sec!(","), OpenAssociations, context),
         KeyBinding::new("f2", RenameFile, context),
         KeyBinding::new(sec!("t"), ToggleAlwaysOnTop, context),

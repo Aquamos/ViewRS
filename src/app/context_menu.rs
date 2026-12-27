@@ -10,6 +10,7 @@ use gpui::{
 
 use super::ViewRsApp;
 use super::theme::ThemePalette;
+use super::widgets::build_tooltip;
 use crate::decoder::Rotation;
 use crate::i18n::Locale;
 
@@ -25,6 +26,70 @@ impl ViewRsApp {
     pub(super) fn close_context_menu(&mut self, cx: &mut Context<Self>) {
         if self.context_menu_pos.take().is_some() {
             cx.notify();
+        }
+    }
+
+    /// 唤起系统原生的「打开方式」程序选择列表来打开当前图片。
+    pub(super) fn open_with_system_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_active();
+        let Some(path) = self.files.get(self.current_index).cloned() else {
+            return;
+        };
+
+        #[cfg(target_os = "macos")]
+        {
+            let locale = self.locale();
+            let title = locale.pick(
+                "选择打开方式",
+                "選擇開啟方式",
+                "Choose Application",
+                "アプリケーションを選択",
+            );
+            let task = cx.background_executor().spawn(async move {
+                rfd::FileDialog::new()
+                    .set_title(title)
+                    .set_directory("/Applications")
+                    .pick_file()
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                let Some(app_path) = task.await else {
+                    return;
+                };
+                let res = Command::new("open")
+                    .arg("-a")
+                    .arg(&app_path)
+                    .arg(&path)
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string());
+                if let Err(err) = res {
+                    let _ = this.update(cx, |app, cx| {
+                        let msg = match app.locale() {
+                            Locale::ZhCn => format!("打开方式失败：{err}"),
+                            Locale::ZhTw => format!("開啟方式失敗：{err}"),
+                            Locale::EnUs => format!("Failed to open with app: {err}"),
+                            Locale::JaJp => format!("アプリで開けませんでした：{err}"),
+                        };
+                        app.show_toast(msg, true, cx);
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = window;
+            if let Err(err) = open_with_os_dialog(&path) {
+                let msg = match self.locale() {
+                    Locale::ZhCn => format!("无法打开系统打开方式列表：{err}"),
+                    Locale::ZhTw => format!("無法開啟系統開啟方式清單：{err}"),
+                    Locale::EnUs => format!("Failed to open system Open With dialog: {err}"),
+                    Locale::JaJp => format!("システムのアプリ選択画面を開けませんでした：{err}"),
+                };
+                self.show_toast(msg, true, cx);
+            }
         }
     }
 
@@ -57,7 +122,7 @@ impl ViewRsApp {
         let has_image = self.current_image.is_some();
 
         let menu_w = 232.0_f32;
-        let est_h = if has_image { 474.0_f32 } else { 118.0_f32 };
+        let est_h = if has_image { 406.0_f32 } else { 118.0_f32 };
         let vp = window.viewport_size();
         let vw = f32::from(vp.width).max(menu_w + 16.0);
         let vh = f32::from(vp.height).max(est_h + 16.0);
@@ -121,19 +186,58 @@ impl ViewRsApp {
         };
 
         #[cfg(target_os = "macos")]
-        let (k_open, k_open_dir, k_copy, k_edit, k_export, k_print, k_trash, k_settings) =
-            ("⌘O", "⇧⌘O", "⌘C", "⌘E", "⌘S", "⌘P", "⌫", "⌘,");
+        let (k_open, k_open_dir, k_edit, k_ext, k_export, k_print, k_trash, k_settings) =
+            ("⌘O", "⇧⌘O", "⌘E", "⌥E", "⌘S", "⌘P", "⌫", "⌘,");
         #[cfg(not(target_os = "macos"))]
-        let (k_open, k_open_dir, k_copy, k_edit, k_export, k_print, k_trash, k_settings) = (
+        let (k_open, k_open_dir, k_edit, k_ext, k_export, k_print, k_trash, k_settings) = (
             "Ctrl+O",
             "Ctrl+Shift+O",
-            "Ctrl+C",
             "Ctrl+E",
+            "Alt+E",
             "Ctrl+S",
             "Ctrl+P",
             "Del",
             "Ctrl+,",
         );
+        #[cfg(target_os = "macos")]
+        let copy_tip = locale.pick(
+            "复制图片 (⌘C)",
+            "複製圖片 (⌘C)",
+            "Copy Image (⌘C)",
+            "画像をコピー (⌘C)",
+        );
+        #[cfg(not(target_os = "macos"))]
+        let copy_tip = locale.pick(
+            "复制图片 (Ctrl+C)",
+            "複製圖片 (Ctrl+C)",
+            "Copy Image (Ctrl+C)",
+            "画像をコピー (Ctrl+C)",
+        );
+        let theme = self.theme;
+        let quick_icon_btn = |id: &'static str,
+                              icon: &'static str,
+                              tip: &'static str,
+                              on_click: MenuClickHandler| {
+            div()
+                .id(id)
+                .tooltip(build_tooltip(tip, theme))
+                .flex_1()
+                .h(px(32.0))
+                .rounded_md()
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(on_click)
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(15.0))
+                        .text_color(rgb(palette.text_primary)),
+                )
+        };
 
         let mut panel = div()
             .id("context-menu-panel")
@@ -201,84 +305,71 @@ impl ViewRsApp {
                 "フォルダで表示",
             );
 
-            panel = panel
-                .child(menu_item(
-                    "ctx-copy",
+            let quick_bar = div()
+                .mx_1p5()
+                .px_0p5()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(quick_icon_btn(
+                    "ctx-quick-copy",
                     "icons/copy.svg",
-                    locale.pick("复制图片", "複製圖片", "Copy Image", "画像をコピー"),
-                    k_copy,
-                    false,
+                    copy_tip,
                     Box::new(cx.listener(|this, _, _, cx| {
                         this.close_context_menu(cx);
                         this.copy_current_to_clipboard(cx);
                     })),
                 ))
-                .child(divider())
-                .child(menu_item(
-                    "ctx-rot-cw",
-                    "icons/rotate-cw.svg",
-                    locale.pick(
-                        "顺时针旋转 90°",
-                        "順時針旋轉 90°",
-                        "Rotate Right 90°",
-                        "右に90°回転",
-                    ),
-                    "R",
-                    false,
-                    Box::new(cx.listener(|this, _, w, cx| {
-                        this.close_context_menu(cx);
-                        this.rotate_current(Rotation::Cw90, w, cx);
-                    })),
-                ))
-                .child(menu_item(
-                    "ctx-rot-ccw",
+                .child(quick_icon_btn(
+                    "ctx-quick-rot-ccw",
                     "icons/rotate-ccw.svg",
                     locale.pick(
-                        "逆时针旋转 90°",
-                        "逆時針旋轉 90°",
-                        "Rotate Left 90°",
-                        "左に90°回転",
+                        "逆时针旋转 90° (Shift+R)",
+                        "逆時針旋轉 90° (Shift+R)",
+                        "Rotate Left 90° (Shift+R)",
+                        "左に90°回転 (Shift+R)",
                     ),
-                    "Shift+R",
-                    false,
                     Box::new(cx.listener(|this, _, w, cx| {
                         this.close_context_menu(cx);
                         this.rotate_current(Rotation::Ccw90, w, cx);
                     })),
                 ))
+                .child(quick_icon_btn(
+                    "ctx-quick-rot-cw",
+                    "icons/rotate-cw.svg",
+                    locale.pick(
+                        "顺时针旋转 90° (R)",
+                        "順時針旋轉 90° (R)",
+                        "Rotate Right 90° (R)",
+                        "右に90°回転 (R)",
+                    ),
+                    Box::new(cx.listener(|this, _, w, cx| {
+                        this.close_context_menu(cx);
+                        this.rotate_current(Rotation::Cw90, w, cx);
+                    })),
+                ))
+                .child(quick_icon_btn(
+                    "ctx-quick-fit",
+                    "icons/actual-size.svg",
+                    locale.pick(
+                        "切换适应 / 1:1 (1 / 2)",
+                        "切換適應 / 1:1 (1 / 2)",
+                        "Toggle Fit / 1:1 (1 / 2)",
+                        "フィット / 1:1 切替 (1 / 2)",
+                    ),
+                    Box::new(cx.listener(|this, _, w, cx| {
+                        this.close_context_menu(cx);
+                        if this.viewport.mode() == crate::viewer::FitMode::ActualSize {
+                            this.set_fit_window(w, cx);
+                        } else {
+                            this.set_actual_size(w, cx);
+                        }
+                    })),
+                ));
+
+            panel = panel
+                .child(quick_bar)
                 .child(divider())
-                .child(menu_item(
-                    "ctx-fit",
-                    "icons/actual-size.svg",
-                    locale.pick(
-                        "适应窗口",
-                        "適應視窗",
-                        "Fit to Window",
-                        "ウィンドウに合わせる",
-                    ),
-                    "1",
-                    false,
-                    Box::new(cx.listener(|this, _, w, cx| {
-                        this.close_context_menu(cx);
-                        this.set_fit_window(w, cx);
-                    })),
-                ))
-                .child(menu_item(
-                    "ctx-actual",
-                    "icons/actual-size.svg",
-                    locale.pick(
-                        "实际尺寸 1:1",
-                        "實際尺寸 1:1",
-                        "Actual Size 1:1",
-                        "等倍 1:1",
-                    ),
-                    "2",
-                    false,
-                    Box::new(cx.listener(|this, _, w, cx| {
-                        this.close_context_menu(cx);
-                        this.set_actual_size(w, cx);
-                    })),
-                ))
                 .child(menu_item(
                     "ctx-frameless",
                     "icons/pin.svg",
@@ -332,6 +423,17 @@ impl ViewRsApp {
                     Box::new(cx.listener(|this, _, _, cx| {
                         this.close_context_menu(cx);
                         this.open_editor_dialog(cx);
+                    })),
+                ))
+                .child(menu_item(
+                    "ctx-external-open",
+                    "icons/play.svg",
+                    locale.pick("打开方式…", "開啟方式…", "Open With…", "別のアプリで開く…"),
+                    k_ext,
+                    false,
+                    Box::new(cx.listener(|this, _, w, cx| {
+                        this.close_context_menu(cx);
+                        this.open_with_system_chooser(w, cx);
                     })),
                 ))
                 .child(menu_item(
@@ -469,6 +571,32 @@ impl ViewRsApp {
                 }),
             )
             .child(panel)
+    }
+}
+
+/// 调用操作系统原生「打开方式」程序列表（Windows `OpenAs_RunDLL`，零 `unsafe`）。
+#[cfg(not(target_os = "macos"))]
+fn open_with_os_dialog(file: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let raw_path = file.to_string_lossy();
+        let clean_path = raw_path.strip_prefix(r"\\?\").unwrap_or(&raw_path);
+        Command::new("rundll32.exe")
+            .arg("shell32.dll,OpenAs_RunDLL")
+            .raw_arg(clean_path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("xdg-open")
+            .arg(file)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 }
 

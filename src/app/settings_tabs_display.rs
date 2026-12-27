@@ -10,9 +10,9 @@ use super::theme::{ThemeMode, ThemePalette};
 use super::widgets::{settings_cell_divider, settings_switch_pill};
 use crate::i18n::LanguagePref;
 use crate::settings::{
-    FILMSTRIP_COUNT_OPTIONS, NAV_BUTTONS_HIDE_OPTIONS, NAV_BUTTONS_OFF, SLIDESHOW_INTERVAL_OPTIONS,
-    TOOLBAR_HIDE_OFF, TOOLBAR_HIDE_OPTIONS, ToolbarPosition, TransitionMode, WHEEL_ZOOM_OPTIONS,
-    WheelAction,
+    FILMSTRIP_COUNT_OPTIONS, MiddleClickAction, NAV_BUTTONS_HIDE_OPTIONS, NAV_BUTTONS_OFF,
+    SLIDESHOW_INTERVAL_OPTIONS, StartupWindowMode, TOOLBAR_HIDE_OFF, TOOLBAR_HIDE_OPTIONS,
+    ToolbarPosition, TransitionMode, WHEEL_ZOOM_OPTIONS, WheelAction,
 };
 
 impl ViewRsApp {
@@ -711,6 +711,89 @@ impl ViewRsApp {
                                         ),
                                 )
                                 .child(nav_chips),
+                        )
+                        .child(cell_divider())
+                        .child(
+                            div()
+                                .h(px(48.0))
+                                .px_4()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .flex_shrink_0()
+                                        .child(
+                                            svg()
+                                                .path("icons/square.svg")
+                                                .size(px(15.0))
+                                                .text_color(rgb(palette.text_muted)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(palette.text_primary))
+                                                .child(locale.pick(
+                                                    "启动窗口",
+                                                    "啟動視窗",
+                                                    "Startup Window",
+                                                    "起動ウィンドウ",
+                                                )),
+                                        ),
+                                )
+                                .child({
+                                    let mut startup_chips = div().flex().items_center().gap_1();
+                                    for (i, &mode) in StartupWindowMode::ALL.iter().enumerate() {
+                                        let selected = self.settings.startup_window_mode == mode;
+                                        startup_chips = startup_chips.child(
+                                            div()
+                                                .id(("settings-startup-win", i))
+                                                .h(px(26.0))
+                                                .px_2()
+                                                .whitespace_nowrap()
+                                                .rounded_md()
+                                                .cursor_pointer()
+                                                .bg(rgb(if selected {
+                                                    palette.active_bg
+                                                } else {
+                                                    palette.canvas_bg
+                                                }))
+                                                .border_1()
+                                                .border_color(rgb(if selected {
+                                                    palette.accent
+                                                } else {
+                                                    palette.border_color
+                                                }))
+                                                .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .font_weight(if selected {
+                                                    FontWeight::MEDIUM
+                                                } else {
+                                                    FontWeight::NORMAL
+                                                })
+                                                .text_color(rgb(if selected {
+                                                    palette.accent
+                                                } else {
+                                                    palette.text_primary
+                                                }))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.settings.startup_window_mode = mode;
+                                                    this.persist_settings();
+                                                    cx.notify();
+                                                }))
+                                                .child(mode.label(locale)),
+                                        );
+                                    }
+                                    startup_chips
+                                }),
                         ),
                 ),
         );
@@ -1134,6 +1217,89 @@ impl ViewRsApp {
                                             );
                                         }
                                         wheel_chips
+                                    }),
+                            )
+                            .child(cell_divider())
+                            .child(
+                                div()
+                                    .h(px(48.0))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .flex_shrink_0()
+                                            .child(
+                                                svg()
+                                                    .path("icons/x.svg")
+                                                    .size(px(15.0))
+                                                    .text_color(rgb(palette.text_muted)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .child(locale.pick(
+                                                        "鼠标中键",
+                                                        "滑鼠中鍵",
+                                                        "Middle Click",
+                                                        "マウス中クリック",
+                                                    )),
+                                            ),
+                                    )
+                                    .child({
+                                        let mut mid_chips = div().flex().items_center().gap_1p5();
+                                        for (i, &act) in MiddleClickAction::ALL.iter().enumerate() {
+                                            let selected = self.settings.middle_click_action == act;
+                                            mid_chips = mid_chips.child(
+                                                div()
+                                                    .id(("settings-middle-act", i))
+                                                    .h(px(26.0))
+                                                    .px_2p5()
+                                                    .whitespace_nowrap()
+                                                    .rounded_md()
+                                                    .cursor_pointer()
+                                                    .bg(rgb(if selected {
+                                                        palette.active_bg
+                                                    } else {
+                                                        palette.canvas_bg
+                                                    }))
+                                                    .border_1()
+                                                    .border_color(rgb(if selected {
+                                                        palette.accent
+                                                    } else {
+                                                        palette.border_color
+                                                    }))
+                                                    .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_xs()
+                                                    .font_weight(if selected {
+                                                        FontWeight::MEDIUM
+                                                    } else {
+                                                        FontWeight::NORMAL
+                                                    })
+                                                    .text_color(rgb(if selected {
+                                                        palette.accent
+                                                    } else {
+                                                        palette.text_primary
+                                                    }))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.settings.middle_click_action = act;
+                                                        this.persist_settings();
+                                                        cx.notify();
+                                                    }))
+                                                    .child(act.label(locale)),
+                                            );
+                                        }
+                                        mid_chips
                                     }),
                             )
                             .child(cell_divider())

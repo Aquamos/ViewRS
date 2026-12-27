@@ -134,6 +134,47 @@ impl Viewport {
         (fit_w, fit_h)
     }
 
+    /// 计算无边框窗口在显示器工作区内的最终位置与尺寸 `(x, y, w, h)`。
+    ///
+    /// - 目标尺寸会钳制在工作区以内，避免超出屏幕或被任务栏遮挡；
+    /// - 普通窗口切换时优先保持当前窗口中心点不动；
+    /// - 兜底策略：若来自全屏/最大化（`force_center = true`）、当前窗口矩形无效，
+    ///   或缩放后任意边缘会超出显示器工作区，则直接居中显示在工作区正中。
+    #[must_use]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn frameless_window_bounds(
+        cur_rect: Option<(i32, i32, i32, i32)>,
+        target_w: i32,
+        target_h: i32,
+        work_area: (i32, i32, i32, i32),
+        force_center: bool,
+    ) -> (i32, i32, i32, i32) {
+        let (work_l, work_t, work_r, work_b) = work_area;
+        let work_w = (work_r - work_l).max(160);
+        let work_h = (work_b - work_t).max(96);
+        let outer_w = target_w.clamp(160, work_w);
+        let outer_h = target_h.clamp(96, work_h);
+        let center_x = work_l + (work_w - outer_w) / 2;
+        let center_y = work_t + (work_h - outer_h) / 2;
+
+        if !force_center && let Some((cur_l, cur_t, cur_r, cur_b)) = cur_rect {
+            let cur_w = cur_r - cur_l;
+            let cur_h = cur_b - cur_t;
+            if cur_w > 0 && cur_h > 0 {
+                let cand_x = cur_l + (cur_w - outer_w) / 2;
+                let cand_y = cur_t + (cur_h - outer_h) / 2;
+                if cand_x >= work_l
+                    && cand_y >= work_t
+                    && cand_x + outer_w <= work_r
+                    && cand_y + outer_h <= work_b
+                {
+                    return (cand_x, cand_y, outer_w, outer_h);
+                }
+            }
+        }
+        (center_x, center_y, outer_w, outer_h)
+    }
+
     /// 重置为适应窗口居中显示。
     pub fn reset_fit(&mut self, img_w: f32, img_h: f32, view_w: f32, view_h: f32) {
         self.zoom = Self::fit_zoom(img_w, img_h, view_w, view_h);
@@ -356,6 +397,37 @@ mod tests {
         assert_eq!(
             Viewport::frameless_window_size(16.0, 16.0, 800.0, 600.0),
             (160.0, 96.0)
+        );
+    }
+
+    #[test]
+    fn frameless_window_bounds_keeps_center_or_falls_back_to_screen_center() {
+        let work = (0, 0, 1920, 1040);
+        // 普通居中附近窗口缩小：保持窗口中心点不动
+        assert_eq!(
+            Viewport::frameless_window_bounds(Some((300, 150, 1500, 950)), 600, 400, work, false),
+            (600, 350, 600, 400)
+        );
+        // 来自全屏或最大化（force_center = true）：强制居中显示
+        assert_eq!(
+            Viewport::frameless_window_bounds(Some((0, 0, 1920, 1080)), 600, 400, work, true),
+            (660, 320, 600, 400)
+        );
+        // 靠边缘窗口变大后将越出右/下边界：触发兜底直接居中显示
+        assert_eq!(
+            Viewport::frameless_window_bounds(
+                Some((1500, 700, 1900, 1000)),
+                1000,
+                700,
+                work,
+                false
+            ),
+            (460, 170, 1000, 700)
+        );
+        // 目标尺寸超过工作区：钳制至工作区并居中
+        assert_eq!(
+            Viewport::frameless_window_bounds(Some((100, 100, 900, 700)), 2400, 1400, work, false),
+            (0, 0, 1920, 1040)
         );
     }
 }

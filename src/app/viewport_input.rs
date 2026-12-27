@@ -1,6 +1,7 @@
 //! 视口缩放/适应、无边框贴合置顶模式、键鼠手势输入与窗口置顶控制。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollDelta, ScrollEvent,
@@ -74,36 +75,66 @@ impl ViewRsApp {
             return;
         };
         let (orig_w, orig_h) = (image.orig_width as f32, image.orig_height as f32);
-        if window.is_fullscreen() {
+        let was_fullscreen = window.is_fullscreen();
+        let was_maximized = window.is_maximized();
+        if was_fullscreen {
             window.toggle_fullscreen();
         }
-        #[cfg(target_os = "windows")]
-        if window.is_maximized() {
-            // GPUI 0.3.0 的 Windows zoom_window() 固定调用 SW_MAXIMIZE，不会还原最大化窗口。
-            self.show_toast("请先还原最大化窗口后再进入无边框贴图", false, cx);
-            return;
-        }
         #[cfg(not(target_os = "windows"))]
-        if window.is_maximized() {
+        if !was_fullscreen && was_maximized {
             window.zoom_window();
         }
+
         let cur_size = window.viewport_size();
         let (win_w, win_h) = (
             f32::from(cur_size.width).max(1.0),
             f32::from(cur_size.height).max(1.0),
         );
+        let (disp_w, disp_h) = window
+            .display(cx)
+            .map(|d| {
+                let b = d.bounds();
+                (
+                    f32::from(b.size.width).max(1.0),
+                    f32::from(b.size.height).max(1.0),
+                )
+            })
+            .unwrap_or((win_w, win_h));
+
         if !self.frameless_fit_mode {
-            self.pre_frameless_size = Some((win_w, win_h));
+            if was_fullscreen || was_maximized {
+                // 全屏或最大化下进入无边框贴图：使用显示器安全工作区作为贴合上限，
+                // 退出时恢复到一个居中且舒适的常规窗口尺寸。
+                let restore_w = (disp_w * 0.72).clamp(960.0, 1440.0).min(disp_w);
+                let restore_h = (disp_h * 0.76).clamp(640.0, 920.0).min(disp_h);
+                self.pre_frameless_size = Some((restore_w, restore_h));
+                self.frameless_budget_size =
+                    Some(((disp_w * 0.92).max(160.0), (disp_h * 0.88).max(96.0)));
+            } else {
+                self.pre_frameless_size = Some((win_w, win_h));
+                self.frameless_budget_size = Some((win_w, win_h));
+            }
         }
-        let (budget_w, budget_h) = self.pre_frameless_size.unwrap_or((win_w, win_h));
+        let (budget_w, budget_h) = self
+            .frameless_budget_size
+            .or(self.pre_frameless_size)
+            .unwrap_or((win_w, win_h));
         let (target_w, target_h) =
             Viewport::frameless_window_size(orig_w, orig_h, budget_w, budget_h);
+
         self.frameless_fit_mode = true;
         self.pending_frameless_resize = false;
         self.show_info = false;
-        window.resize(gpui::size(px(target_w), px(target_h)));
         self.viewport_size = (target_w, target_h);
         self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
+        self.apply_window_bounds(
+            target_w,
+            target_h,
+            was_fullscreen || was_maximized,
+            was_fullscreen,
+            window,
+            cx,
+        );
         self.maybe_upgrade_proxy_to_full(window, cx);
         self.show_toast("无边框贴图模式 · 拖动画面移动，按 Esc 退出", true, cx);
         cx.notify();
@@ -115,8 +146,9 @@ impl ViewRsApp {
         }
         self.frameless_fit_mode = false;
         self.pending_frameless_resize = false;
+        self.frameless_budget_size = None;
         if let Some((prev_w, prev_h)) = self.pre_frameless_size.take() {
-            window.resize(gpui::size(px(prev_w), px(prev_h)));
+            self.apply_window_bounds(prev_w, prev_h, false, false, window, cx);
             let bottom_inset = self.bottom_stage_inset(window.is_fullscreen());
             let top_inset = if self.chrome_is_overlay(window.is_fullscreen()) {
                 0.0
@@ -142,6 +174,131 @@ impl ViewRsApp {
             self.show_toast("已退出无边框贴图模式", false, cx);
         }
         cx.notify();
+    }
+
+    /// 统一调整窗口尺寸并处理全屏退出竞态、最大化还原及屏幕工作区越界居中兜底。
+    pub(super) fn apply_window_bounds(
+        &mut self,
+        target_w: f32,
+        target_h: f32,
+        force_center: bool,
+        wait_for_fullscreen_exit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.frameless_bounds_gen = self.frameless_bounds_gen.wrapping_add(1);
+        let expected_gen = self.frameless_bounds_gen;
+
+        #[cfg(target_os = "windows")]
+        {
+            let scale = window.scale_factor().max(0.5);
+            let target_w_phys = (target_w * scale).round().max(160.0) as i32;
+            let target_h_phys = (target_h * scale).round().max(96.0) as i32;
+
+            cx.spawn_in(window, async move |this, cx| {
+                if wait_for_fullscreen_exit {
+                    // GPUI Windows 端 toggle_fullscreen() 为异步执行，先等待其还原样式与窗口框体再定位，避免位置乱串。
+                    for _ in 0..12 {
+                        let still_fs = cx
+                            .update(|window, _| window.is_fullscreen())
+                            .unwrap_or(false);
+                        if !still_fs {
+                            break;
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(25))
+                            .await;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(35))
+                        .await;
+                }
+
+                let still_current = this
+                    .read_with(cx, |app, _| app.frameless_bounds_gen == expected_gen)
+                    .unwrap_or(false);
+                if !still_current {
+                    return;
+                }
+
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        restore_and_position_window_windows(
+                            target_w_phys,
+                            target_h_phys,
+                            force_center,
+                        )
+                    })
+                    .await;
+
+                let _ = this.update_in(cx, |app, window, cx| {
+                    if app.frameless_bounds_gen != expected_gen {
+                        return;
+                    }
+                    if res.is_err() {
+                        window.resize(gpui::size(px(target_w), px(target_h)));
+                    }
+                    let stage = app.stage_size(window);
+                    app.viewport_size = stage;
+                    if let Some(image) = app.current_image.as_ref() {
+                        app.viewport.reset_fit(
+                            image.orig_width as f32,
+                            image.orig_height as f32,
+                            stage.0,
+                            stage.1,
+                        );
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = force_center;
+            if wait_for_fullscreen_exit {
+                cx.spawn_in(window, async move |this, cx| {
+                    for _ in 0..12 {
+                        let still_fs = cx
+                            .update(|window, _| window.is_fullscreen())
+                            .unwrap_or(false);
+                        if !still_fs {
+                            break;
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(25))
+                            .await;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(35))
+                        .await;
+                    let _ = this.update_in(cx, |app, window, cx| {
+                        if app.frameless_bounds_gen != expected_gen {
+                            return;
+                        }
+                        if window.is_maximized() {
+                            window.zoom_window();
+                        }
+                        window.resize(gpui::size(px(target_w), px(target_h)));
+                        app.viewport_size = (target_w, target_h);
+                        if let Some(image) = app.current_image.as_ref() {
+                            app.viewport.reset_fit(
+                                image.orig_width as f32,
+                                image.orig_height as f32,
+                                target_w,
+                                target_h,
+                            );
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            } else {
+                window.resize(gpui::size(px(target_w), px(target_h)));
+            }
+        }
     }
 
     pub(super) fn toggle_frameless_fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -659,4 +816,173 @@ if (-not $ok) { throw 'SetWindowPos 调用失败' }
         let _ = enabled;
         Err("当前系统暂不支持窗口置顶".to_owned())
     }
+}
+
+/// Windows 端零 `unsafe` 原子还原最大化并按目标物理客户区尺寸定位窗口：
+/// - 若处于最大化状态则先调用 `ShowWindow(SW_RESTORE)` 还原，不再拦截用户操作；
+/// - 普通状态下围绕当前窗口中心点缩放；
+/// - 兜底策略：若来自全屏/最大化，或缩放后任意边缘将超出显示器工作区（不好显示），直接居中显示。
+#[cfg(target_os = "windows")]
+fn restore_and_position_window_windows(
+    target_client_w: i32,
+    target_client_h: i32,
+    force_center: bool,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = r#"
+$pidVal = [int]$env:VIEWRS_PID
+$targetClientW = [Math]::Max(160, [int]$env:VIEWRS_TARGET_W)
+$targetClientH = [Math]::Max(96, [int]$env:VIEWRS_TARGET_H)
+$forceCenter = $env:VIEWRS_FORCE_CENTER -eq '1'
+
+$code = @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace ViewRsWin {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MONITORINFO {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    public static class BoundsApi {
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetWindowPos(
+            IntPtr hWnd, IntPtr hWndInsertAfter,
+            int X, int Y, int cx, int cy, uint uFlags);
+    }
+}
+'@
+
+Add-Type -TypeDefinition $code -ErrorAction SilentlyContinue
+try { [void][ViewRsWin.BoundsApi]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) } catch {}
+
+$hwnd = (Get-Process -Id $pidVal -ErrorAction Stop).MainWindowHandle
+if ($hwnd -eq [IntPtr]::Zero) { throw '未找到主窗口句柄' }
+
+$wasZoomed = [ViewRsWin.BoundsApi]::IsZoomed($hwnd)
+if ($wasZoomed) {
+    [void][ViewRsWin.BoundsApi]::ShowWindow($hwnd, 9)
+    Start-Sleep -Milliseconds 25
+}
+
+$mon = [ViewRsWin.BoundsApi]::MonitorFromWindow($hwnd, 2)
+$mi = New-Object ViewRsWin.MONITORINFO
+$mi.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($mi)
+if (-not [ViewRsWin.BoundsApi]::GetMonitorInfo($mon, [ref]$mi)) {
+    throw 'GetMonitorInfo 调用失败'
+}
+
+$workL = $mi.rcWork.Left
+$workT = $mi.rcWork.Top
+$workR = $mi.rcWork.Right
+$workB = $mi.rcWork.Bottom
+$workW = [Math]::Max(160, $workR - $workL)
+$workH = [Math]::Max(96, $workB - $workT)
+
+$wr = New-Object ViewRsWin.RECT
+$cr = New-Object ViewRsWin.RECT
+$hasRect = [ViewRsWin.BoundsApi]::GetWindowRect($hwnd, [ref]$wr)
+$hasClient = [ViewRsWin.BoundsApi]::GetClientRect($hwnd, [ref]$cr)
+$borderW = 0
+$borderH = 0
+if ($hasRect -and $hasClient) {
+    $bw = ($wr.Right - $wr.Left) - ($cr.Right - $cr.Left)
+    $bh = ($wr.Bottom - $wr.Top) - ($cr.Bottom - $cr.Top)
+    if ($bw -ge 0 -and $bw -le 64) { $borderW = $bw }
+    if ($bh -ge 0 -and $bh -le 80) { $borderH = $bh }
+}
+
+$outerW = [Math]::Min($targetClientW + $borderW, $workW)
+$outerH = [Math]::Min($targetClientH + $borderH, $workH)
+$centerX = $workL + [int][Math]::Floor(($workW - $outerW) / 2.0)
+$centerY = $workT + [int][Math]::Floor(($workH - $outerH) / 2.0)
+
+$x = $centerX
+$y = $centerY
+if (-not $forceCenter -and -not $wasZoomed -and $hasRect) {
+    $curW = $wr.Right - $wr.Left
+    $curH = $wr.Bottom - $wr.Top
+    if ($curW -gt 0 -and $curH -gt 0) {
+        $candX = $wr.Left + [int][Math]::Floor(($curW - $outerW) / 2.0)
+        $candY = $wr.Top + [int][Math]::Floor(($curH - $outerH) / 2.0)
+        if ($candX -ge $workL -and $candY -ge $workT -and ($candX + $outerW) -le $workR -and ($candY + $outerH) -le $workB) {
+            $x = $candX
+            $y = $candY
+        }
+    }
+}
+
+$ok = [ViewRsWin.BoundsApi]::SetWindowPos($hwnd, [IntPtr]::Zero, $x, $y, $outerW, $outerH, 0x0034)
+if (-not $ok) { throw 'SetWindowPos 调用失败' }
+"#;
+
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .env("VIEWRS_PID", std::process::id().to_string())
+        .env("VIEWRS_TARGET_W", target_client_w.to_string())
+        .env("VIEWRS_TARGET_H", target_client_h.to_string())
+        .env("VIEWRS_FORCE_CENTER", if force_center { "1" } else { "0" })
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|err| format!("窗口定位调用失败：{err}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let msg = stderr
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("调整窗口位置失败");
+        return Err(format!("调整窗口位置失败：{msg}"));
+    }
+    Ok(())
 }

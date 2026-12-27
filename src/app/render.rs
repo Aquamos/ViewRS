@@ -148,13 +148,16 @@ impl Render for ViewRsApp {
             if let Some(image) = self.current_image.as_ref() {
                 let (orig_w, orig_h) = (image.orig_width as f32, image.orig_height as f32);
                 let cur = window.viewport_size();
-                let (budget_w, budget_h) = self.pre_frameless_size.unwrap_or((
-                    f32::from(cur.width).max(1.0),
-                    f32::from(cur.height).max(1.0),
-                ));
+                let (budget_w, budget_h) = self
+                    .frameless_budget_size
+                    .or(self.pre_frameless_size)
+                    .unwrap_or((
+                        f32::from(cur.width).max(1.0),
+                        f32::from(cur.height).max(1.0),
+                    ));
                 let (target_w, target_h) =
                     Viewport::frameless_window_size(orig_w, orig_h, budget_w, budget_h);
-                window.resize(gpui::size(px(target_w), px(target_h)));
+                self.apply_window_bounds(target_w, target_h, false, false, window, cx);
                 self.viewport_size = (target_w, target_h);
                 self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
             }
@@ -219,6 +222,8 @@ impl Render for ViewRsApp {
                 if this.frameless_fit_mode {
                     this.frameless_fit_mode = false;
                     this.pre_frameless_size = None;
+                    this.frameless_budget_size = None;
+                    this.frameless_bounds_gen = this.frameless_bounds_gen.wrapping_add(1);
                 }
                 w.toggle_fullscreen();
                 cx.notify();

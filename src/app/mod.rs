@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
-use gpui::{App, Context, FocusHandle, Focusable, Pixels, Point, RenderImage, Window, px};
+use gpui::{App, Context, FocusHandle, Focusable, Pixels, Point, RenderImage, Window};
 
 pub use theme::ThemeMode;
 use theme::{CropDragMode, SettingsTab, TOAST_ERROR_DURATION, TOAST_INFO_DURATION, TransitionPrev};
@@ -67,6 +67,8 @@ pub struct ViewRsApp {
     peeking_top_bar: bool,
     frameless_fit_mode: bool,
     pre_frameless_size: Option<(f32, f32)>,
+    frameless_budget_size: Option<(f32, f32)>,
+    frameless_bounds_gen: u64,
     pending_frameless_resize: bool,
     nav_buttons_visible: bool,
     nav_hide_timer_active: bool,
@@ -188,6 +190,8 @@ impl ViewRsApp {
             peeking_top_bar: false,
             frameless_fit_mode: false,
             pre_frameless_size: None,
+            frameless_budget_size: None,
+            frameless_bounds_gen: 0,
             pending_frameless_resize: false,
             nav_buttons_visible: settings.nav_buttons_hide_secs == 0,
             nav_hide_timer_active: false,
@@ -918,10 +922,13 @@ impl ViewRsApp {
         let (orig_w, orig_h) = (rotated.orig_width as f32, rotated.orig_height as f32);
         let stage_size = self.stage_size(window);
         if self.frameless_fit_mode {
-            let (budget_w, budget_h) = self.pre_frameless_size.unwrap_or(stage_size);
+            let (budget_w, budget_h) = self
+                .frameless_budget_size
+                .or(self.pre_frameless_size)
+                .unwrap_or(stage_size);
             let (target_w, target_h) =
                 Viewport::frameless_window_size(orig_w, orig_h, budget_w, budget_h);
-            window.resize(gpui::size(px(target_w), px(target_h)));
+            self.apply_window_bounds(target_w, target_h, false, false, window, cx);
             self.viewport_size = (target_w, target_h);
             self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
         } else {

@@ -181,6 +181,7 @@ pub struct ViewRsApp {
     slideshow_generation: u64,
     chrome_visible: bool,
     chrome_hide_timer_active: bool,
+    peeking_top_bar: bool,
     frameless_fit_mode: bool,
     pre_frameless_size: Option<(f32, f32)>,
     pending_frameless_resize: bool,
@@ -301,6 +302,7 @@ impl ViewRsApp {
             slideshow_generation: 0,
             chrome_visible: !settings.toolbar_disabled(),
             chrome_hide_timer_active: false,
+            peeking_top_bar: false,
             frameless_fit_mode: false,
             pre_frameless_size: None,
             pending_frameless_resize: false,
@@ -475,12 +477,16 @@ impl ViewRsApp {
     }
 
     fn should_show_chrome(&self) -> bool {
-        !self.frameless_fit_mode
-            && !self.settings.toolbar_disabled()
-            && (self.chrome_visible
-                || self.current_image.is_none()
-                || self.has_modal_dialog()
-                || self.show_info)
+        if self.frameless_fit_mode {
+            return false;
+        }
+        if self.settings.toolbar_disabled() {
+            return self.peeking_top_bar || self.has_modal_dialog() || self.show_info;
+        }
+        self.chrome_visible
+            || self.current_image.is_none()
+            || self.has_modal_dialog()
+            || self.show_info
     }
 
     fn stage_size(&self, window: &Window) -> (f32, f32) {
@@ -2266,6 +2272,15 @@ impl ViewRsApp {
             cx.notify();
             return;
         }
+        if self.settings.toolbar_disabled() {
+            self.settings.toolbar_hide_secs = 0;
+            self.chrome_visible = true;
+            self.peeking_top_bar = false;
+            self.persist_settings();
+            self.show_toast("已恢复显示工具栏", false, cx);
+            cx.notify();
+            return;
+        }
         if self.toast.is_some() {
             self.clear_toast(cx);
         }
@@ -2411,7 +2426,9 @@ impl ViewRsApp {
     }
 
     fn canvas_window_drag_active(&self) -> bool {
-        !self.should_show_chrome()
+        let drag_mode =
+            self.frameless_fit_mode || (self.settings.toolbar_disabled() && !self.peeking_top_bar);
+        drag_mode
             && !self.has_modal_dialog()
             && self.current_image.as_ref().is_some_and(|img| {
                 let draw_w = img.orig_width as f32 * self.viewport.zoom();
@@ -2466,6 +2483,23 @@ impl ViewRsApp {
         cx: &mut Context<Self>,
     ) {
         let was_hidden = !self.chrome_visible;
+        let mut peek_changed = false;
+        let mouse_y = f32::from(event.position.y);
+        if self.settings.toolbar_disabled() && !self.frameless_fit_mode && !self.has_modal_dialog()
+        {
+            let next_peek = if self.peeking_top_bar {
+                mouse_y <= TOP_BAR_HEIGHT + 8.0
+            } else {
+                mouse_y <= 22.0
+            };
+            if next_peek != self.peeking_top_bar {
+                self.peeking_top_bar = next_peek;
+                peek_changed = true;
+            }
+        } else if self.peeking_top_bar {
+            self.peeking_top_bar = false;
+            peek_changed = true;
+        }
         self.mark_active();
         if !self.has_modal_dialog() {
             self.wake_chrome(cx);
@@ -2489,7 +2523,7 @@ impl ViewRsApp {
             return;
         }
         self.last_mouse_pos = Some(event.position);
-        if was_hidden {
+        if was_hidden || peek_changed {
             cx.notify();
         }
     }
@@ -3228,12 +3262,14 @@ impl ViewRsApp {
                                 this.settings.toolbar_hide_secs = secs;
                                 if secs == TOOLBAR_HIDE_OFF {
                                     this.chrome_visible = false;
-                                    #[cfg(target_os = "macos")]
-                                    let hint = "已隐藏工具栏 · 按 ⌘, 打开设置";
-                                    #[cfg(not(target_os = "macos"))]
-                                    let hint = "已隐藏工具栏 · 按 Ctrl+, 打开设置";
-                                    this.show_toast(hint, true, cx);
+                                    this.peeking_top_bar = false;
+                                    this.show_toast(
+                                        "已隐藏工具栏 · 移至顶部边缘临时呼出，按 Esc 恢复",
+                                        true,
+                                        cx,
+                                    );
                                 } else {
+                                    this.peeking_top_bar = false;
                                     this.chrome_visible = true;
                                     if secs > 0 {
                                         this.wake_chrome(cx);
@@ -9126,13 +9162,20 @@ impl Render for ViewRsApp {
 
             stage = stage.child(frame);
             if self.canvas_window_drag_active() {
-                stage = stage.child(
-                    div()
-                        .id("frameless-window-drag")
-                        .absolute()
-                        .inset_0()
-                        .window_control_area(WindowControlArea::Drag),
-                );
+                let mut drag_layer = div()
+                    .id("frameless-window-drag")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .window_control_area(WindowControlArea::Drag);
+                drag_layer = if self.frameless_fit_mode {
+                    drag_layer.top_0()
+                } else {
+                    // 顶部留出 22px 感应条，避免 HTCAPTION 拦截顶部边缘呼出顶栏。
+                    drag_layer.top(px(22.0))
+                };
+                stage = stage.child(drag_layer);
             }
             stage = if self.is_dragging {
                 stage.cursor_grabbing()

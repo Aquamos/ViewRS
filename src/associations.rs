@@ -538,11 +538,21 @@ foreach ($ext in $allExts) {
     Set-ItemProperty -Path $progKey -Name '(default)' -Value ("ViewRS " + $ext.ToUpperInvariant() + " 图像")
     Set-ItemProperty -Path (Join-Path $progKey 'DefaultIcon') -Name '(default)' -Value "$exe,0"
     Set-ItemProperty -Path (Join-Path $progKey 'shell\open\command') -Name '(default)' -Value "`"$exe`" `"%1`""
+    if ($ext -ne 'svg' -and $ext -ne 'svgz') {
+      $thumbKey = Join-Path $progKey 'ShellEx\{e357fccd-a995-4576-b01f-234630154e96}'
+      New-Item -Path $thumbKey -Force | Out-Null
+      Set-ItemProperty -Path $thumbKey -Name '(default)' -Value '{C7657C4A-9F68-40fa-A4DF-96BC08EB3551}'
+    }
 
     Set-ItemProperty -Path $capAssoc -Name $dot -Value $progId
     New-Item -Path $openWith -Force | Out-Null
     Set-ItemProperty -Path $openWith -Name $progId -Value ''
     Set-ItemProperty -Path $appTypesPath -Name $dot -Value ''
+    New-Item -Path $extKey -Force | Out-Null
+    $curPerceived = (Get-ItemProperty -Path $extKey -Name 'PerceivedType' -ErrorAction SilentlyContinue).PerceivedType
+    if (-not $curPerceived) {
+      Set-ItemProperty -Path $extKey -Name 'PerceivedType' -Value 'image'
+    }
 
     $ucProg = ''
     $ucl = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$dot\UserChoiceLatest\ProgId"

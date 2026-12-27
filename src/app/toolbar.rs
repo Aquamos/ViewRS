@@ -440,36 +440,46 @@ impl ViewRsApp {
     ) -> impl IntoElement {
         let show_top_tools = self.settings.toolbar_position == ToolbarPosition::Top;
         let rot_deg = (self.rotation_turns % 4) as u16 * 90;
-        let active_meta = self.metadata.as_ref().map(|m| {
-            let summary = if show_top_tools {
-                if rot_deg != 0 {
+        let active_meta = if self.loading_preview.is_some() {
+            self.files.get(self.current_index).map(|path| {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                (name, "加载中…".to_owned())
+            })
+        } else {
+            self.metadata.as_ref().map(|m| {
+                let summary = if show_top_tools {
+                    if rot_deg != 0 {
+                        format!(
+                            "{} × {}  ·  {}%  ·  {rot_deg}°",
+                            m.width,
+                            m.height,
+                            self.viewport.zoom_percent()
+                        )
+                    } else {
+                        format!(
+                            "{} × {}  ·  {}%",
+                            m.width,
+                            m.height,
+                            self.viewport.zoom_percent()
+                        )
+                    }
+                } else if rot_deg != 0 {
                     format!(
-                        "{} × {}  ·  {}%  ·  {rot_deg}°",
-                        m.width,
-                        m.height,
-                        self.viewport.zoom_percent()
+                        "{}  ·  {} × {}  ·  {}  ·  {rot_deg}°",
+                        m.format_label, m.width, m.height, m.file_size
                     )
                 } else {
                     format!(
-                        "{} × {}  ·  {}%",
-                        m.width,
-                        m.height,
-                        self.viewport.zoom_percent()
+                        "{}  ·  {} × {}  ·  {}",
+                        m.format_label, m.width, m.height, m.file_size
                     )
-                }
-            } else if rot_deg != 0 {
-                format!(
-                    "{}  ·  {} × {}  ·  {}  ·  {rot_deg}°",
-                    m.format_label, m.width, m.height, m.file_size
-                )
-            } else {
-                format!(
-                    "{}  ·  {} × {}  ·  {}",
-                    m.format_label, m.width, m.height, m.file_size
-                )
-            };
-            (m.file_name.clone(), summary)
-        });
+                };
+                (m.file_name.clone(), summary)
+            })
+        };
 
         let theme = self.theme;
 

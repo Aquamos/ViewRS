@@ -1,4 +1,4 @@
-//! ViewRS 根视图 `Render` 实现、空状态引导页与快捷键动作路由。
+//! ViewRS 根视图 Render 实现、空状态引导页与快捷键动作路由。
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,6 +19,7 @@ use crate::actions::{
     ToggleFitOrActual, ToggleFramelessFit, ToggleFullscreen, ToggleInfo, ToggleSlideshow,
     ToggleTheme, TrashImage, ZoomIn, ZoomOut,
 };
+use crate::cache::THUMBNAIL_MAX_EDGE;
 use crate::decoder::Rotation;
 use crate::settings::{ToolbarPosition, TransitionMode};
 use crate::updater;
@@ -369,22 +370,57 @@ impl Render for ViewRsApp {
                     }
                 };
 
-            let draw_w = image.orig_width as f32 * self.viewport.zoom();
-            let draw_h = image.orig_height as f32 * self.viewport.zoom();
-            // 使用唯一键 (当前索引, 旋转次数, 代理/原图标志) 避免 GPUI 复用旧布局或纹理节点。
-            let frame_id = (
-                "image-frame",
-                self.current_index.wrapping_mul(8)
-                    + usize::from(self.rotation_turns % 4)
-                    + usize::from(!image.is_proxy) * 4,
-            );
+            let (draw_w, draw_h, pan_x, pan_y, frame_id, active_render_image) =
+                if let Some((ref preview_img, pw, ph)) = self.loading_preview {
+                    // 未命中高清缓存时，先以缩略图按相同比例铺满舞台区域占位，待高清版就绪原地无缝替换。
+                    let max_scale = if pw.max(ph) < (THUMBNAIL_MAX_EDGE as f32) - 2.0 {
+                        1.0
+                    } else {
+                        f32::INFINITY
+                    };
+                    let scale = (self.viewport_size.0 / pw)
+                        .min(self.viewport_size.1 / ph)
+                        .min(max_scale)
+                        .max(0.01);
+                    (
+                        pw * scale,
+                        ph * scale,
+                        0.0_f32,
+                        0.0_f32,
+                        ("image-preview-frame", self.current_index),
+                        Arc::clone(preview_img),
+                    )
+                } else {
+                    let active_render_image = image
+                        .animation
+                        .as_ref()
+                        .and_then(|anim| anim.frame_at(self.anim_frame_idx))
+                        .map_or_else(
+                            || Arc::clone(&image.render_image),
+                            |frame| Arc::clone(&frame.render_image),
+                        );
+                    (
+                        image.orig_width as f32 * self.viewport.zoom(),
+                        image.orig_height as f32 * self.viewport.zoom(),
+                        self.viewport.pan_x(),
+                        self.viewport.pan_y(),
+                        // 使用唯一键 (当前索引, 旋转次数, 代理/原图标志) 避免 GPUI 复用旧布局或纹理节点。
+                        (
+                            "image-frame",
+                            self.current_index.wrapping_mul(8)
+                                + usize::from(self.rotation_turns % 4)
+                                + usize::from(!image.is_proxy) * 4,
+                        ),
+                        active_render_image,
+                    )
+                };
 
             let mut frame = div()
                 .id(frame_id)
                 .relative()
                 .flex_shrink_0()
-                .left(px(self.viewport.pan_x() + anim_dx))
-                .top(px(self.viewport.pan_y()))
+                .left(px(pan_x + anim_dx))
+                .top(px(pan_y))
                 .w(px(draw_w * anim_scale))
                 .h(px(draw_h * anim_scale))
                 .opacity(anim_opacity);
@@ -396,14 +432,6 @@ impl Render for ViewRsApp {
                     .border_color(rgb(palette.border_color));
             }
 
-            let active_render_image = image
-                .animation
-                .as_ref()
-                .and_then(|anim| anim.frame_at(self.anim_frame_idx))
-                .map_or_else(
-                    || Arc::clone(&image.render_image),
-                    |frame| Arc::clone(&frame.render_image),
-                );
             frame = frame.child(img(active_render_image).size_full());
 
             // 独立 Flex 画布舞台：pan_x / pan_y 为 0 时严格水平垂直居中，不再依赖易陈旧的绝对坐标。

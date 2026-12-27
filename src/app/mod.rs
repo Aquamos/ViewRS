@@ -47,6 +47,7 @@ pub struct ViewRsApp {
     current_index: usize,
     rotation_turns: u8,
     current_image: Option<Arc<DecodedImage>>,
+    loading_preview: Option<(Arc<RenderImage>, f32, f32)>,
     load_error: Option<String>,
     metadata: Option<ImageMetadata>,
     cache: ImageCache,
@@ -139,6 +140,7 @@ pub struct ViewRsApp {
     scan_generation: u64,
     full_res_loading_gen: Option<u64>,
     last_nav_dir: i8,
+    last_nav_step_at: Option<Instant>,
     always_on_top: bool,
     wheel_flip_accum: f32,
 }
@@ -173,6 +175,7 @@ impl ViewRsApp {
             current_index: 0,
             rotation_turns: 0,
             current_image: None,
+            loading_preview: None,
             load_error: None,
             metadata: None,
             cache,
@@ -265,6 +268,7 @@ impl ViewRsApp {
             scan_generation: 0,
             full_res_loading_gen: None,
             last_nav_dir: 1,
+            last_nav_step_at: None,
             always_on_top: false,
             wheel_flip_accum: 0.0,
         };
@@ -571,6 +575,7 @@ impl ViewRsApp {
             self.thumbs.insert(path, thumb);
         }
         let old = self.current_image.replace(decoded);
+        self.loading_preview = None;
         self.load_error = None;
         self.drop_current_texture_if_replaced(old, self.current_image.as_ref(), cx);
         self.flush_evicted_textures(cx);
@@ -593,6 +598,7 @@ impl ViewRsApp {
 
     fn apply_load_error(&mut self, err: &decoder::DecodeError, cx: &mut Context<Self>) {
         let old = self.current_image.take();
+        self.loading_preview = None;
         self.drop_current_texture_if_replaced(old, None, cx);
         self.flush_evicted_textures(cx);
         self.metadata = None;
@@ -613,8 +619,18 @@ impl ViewRsApp {
         self.load_error = None;
         let generation = self.load_generation;
 
+        let now = Instant::now();
+        let is_rapid_nav = transition_dir.is_some()
+            && self
+                .last_nav_step_at
+                .is_some_and(|prev| now.duration_since(prev) <= Duration::from_millis(120));
+        if transition_dir.is_some() {
+            self.last_nav_step_at = Some(now);
+        }
+
         let Some(path) = self.files.get(self.current_index).cloned() else {
             let old = self.current_image.take();
+            self.loading_preview = None;
             self.drop_current_texture_if_replaced(old, None, cx);
             self.metadata = None;
             self.flush_evicted_textures(cx);
@@ -629,6 +645,7 @@ impl ViewRsApp {
 
         // 2) 首次开图（画布尚无图）：同步快速解码，避免首帧空白闪烁。
         if self.current_image.is_none() {
+            self.loading_preview = None;
             match self.cache.get_or_decode(&path) {
                 Ok(decoded) => {
                     self.apply_loaded_image(path, decoded, reset_viewport, transition_dir, cx);
@@ -638,20 +655,55 @@ impl ViewRsApp {
             return;
         }
 
-        // 3) 浏览翻图未命中缓存：交由后台线程异步解码，绝不阻塞主线程与连续翻图；
-        //    同时立即调度邻近图预加载，连续快翻时过期请求自动丢弃。
+        // 3) 浏览翻图未命中缓存：若缩略图已在内存中，主画布 0ms 立即用缩略图同步占位，
+        //    与底部缩略图栏保持同帧切换；等后台 2048px 清晰版解完后原地无缝替换。
+        let preview_shown = if let Some(thumb) = self.thumbs.get(&path) {
+            let sz = thumb.size(0);
+            let pw = sz.width.0.max(1) as f32;
+            let ph = sz.height.0.max(1) as f32;
+            if let Some(dir) = transition_dir {
+                if self.loading_preview.is_none() {
+                    self.capture_transition_prev(cx);
+                } else {
+                    self.clear_transition_prev(cx);
+                }
+                self.start_image_transition(dir, cx);
+            }
+            self.loading_preview = Some((thumb, pw, ph));
+            true
+        } else {
+            self.loading_preview = None;
+            false
+        };
+
         if self.frameless_fit_mode {
             self.pending_frameless_resize = true;
         }
-        self.trigger_directional_preload();
+
+        // 单次切换 0ms 立即启动后台解码；高频连按快翻时防抖 45ms，避免过期超大图塞满线程池拖慢最终停留图。
+        // 周边预读延后到目标图加载完成后再触发，优先把全部 CPU 留给当前大图。
+        let debounce_ms: u64 = if is_rapid_nav { 45 } else { 0 };
         let cache = self.cache.clone();
         let path_for_worker = path.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { cache.get_or_decode(&path_for_worker) });
+        let final_transition_dir = if preview_shown { None } else { transition_dir };
 
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            if debounce_ms > 0 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(debounce_ms))
+                    .await;
+                let still_current = this
+                    .read_with(cx, |app, _| app.load_generation == generation)
+                    .unwrap_or(false);
+                if !still_current {
+                    return;
+                }
+            }
+
+            let result = cx
+                .background_executor()
+                .spawn(async move { cache.get_or_decode(&path_for_worker) })
+                .await;
             let _ = this.update(cx, |app, cx| {
                 if app.load_generation != generation {
                     app.flush_evicted_textures(cx);
@@ -659,7 +711,13 @@ impl ViewRsApp {
                 }
                 match result {
                     Ok(decoded) => {
-                        app.apply_loaded_image(path, decoded, reset_viewport, transition_dir, cx);
+                        app.apply_loaded_image(
+                            path,
+                            decoded,
+                            reset_viewport,
+                            final_transition_dir,
+                            cx,
+                        );
                     }
                     Err(err) => app.apply_load_error(&err, cx),
                 }

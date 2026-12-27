@@ -82,8 +82,6 @@
 | **Private WS RAM — 16× 3844×2164 JPG Folder** | **59.8 MB** (1 process, 2048px proxy) | 186.6 MB (2 processes) | **3.1× less** (-68.0%) |
 | **Total Working Set — JPEG** | **63.0 MB** | 350.4 MB | **5.6× less** (-82.0%) |
 
-<sub>Measured on Windows 11 Pro (26300) · AMD Ryzen 7 9700X · 31.1 GB RAM · RX 7800 XT · Photos `2026.11090.22001.0` in the same session on `v0.2.26` using Task Manager's exact **Private Working Set (`PrivateWS`)** metric summed across all Photos child processes. Tests: 1344×756 JPEG, three 3840×2160 RGBA PNGs, and a 16-photo 3844×2164 JPEG folder.</sub>
-
 ### Feature Comparison: ViewRS vs Windows 11 Photos
 
 | Feature | ViewRS (`v0.2.26`) | Windows 11 Photos |

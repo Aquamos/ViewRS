@@ -88,6 +88,7 @@ impl ViewRsApp {
         self.show_print_dialog = false;
         self.show_export_dialog = false;
         self.show_editor_dialog = false;
+        self.show_whats_new = false;
         self.rename_cursor = stem.len();
         self.rename_stem = stem;
         self.rename_ext = ext;
@@ -183,28 +184,45 @@ impl ViewRsApp {
         };
 
         if key == "escape" {
+            cx.stop_propagation();
             self.close_rename_dialog(window, cx);
             return;
         }
         if key == "enter" {
+            cx.stop_propagation();
             if self.rename_marked_range.is_none() {
                 self.confirm_rename(window, cx);
             }
             return;
         }
         if cmd_or_ctrl && key.eq_ignore_ascii_case("a") {
+            cx.stop_propagation();
             self.rename_select_all = true;
             self.rename_cursor = self.rename_stem.len();
             cx.notify();
             return;
         }
         if cmd_or_ctrl && key.eq_ignore_ascii_case("c") {
+            cx.stop_propagation();
             if let Ok(mut cb) = Clipboard::new() {
                 let _ = cb.set_text(self.rename_stem.clone());
             }
             return;
         }
+        if cmd_or_ctrl && key.eq_ignore_ascii_case("x") {
+            cx.stop_propagation();
+            if let Ok(mut cb) = Clipboard::new() {
+                let _ = cb.set_text(self.rename_stem.clone());
+            }
+            self.rename_stem.clear();
+            self.rename_cursor = 0;
+            self.rename_select_all = false;
+            self.rename_error = None;
+            cx.notify();
+            return;
+        }
         if cmd_or_ctrl && key.eq_ignore_ascii_case("v") {
+            cx.stop_propagation();
             if let Ok(mut cb) = Clipboard::new()
                 && let Ok(text) = cb.get_text()
             {
@@ -219,8 +237,43 @@ impl ViewRsApp {
         if self.rename_marked_range.is_some() {
             return;
         }
+        // macOS 常见编辑快捷键：Cmd+Left / Cmd+Right 跳转行首尾，Cmd+Backspace 删至行首。
+        if cfg!(target_os = "macos") && mods.platform {
+            match key {
+                "left" => {
+                    cx.stop_propagation();
+                    self.rename_select_all = false;
+                    self.rename_cursor = 0;
+                    cx.notify();
+                    return;
+                }
+                "right" => {
+                    cx.stop_propagation();
+                    self.rename_select_all = false;
+                    self.rename_cursor = self.rename_stem.len();
+                    cx.notify();
+                    return;
+                }
+                "backspace" => {
+                    cx.stop_propagation();
+                    if self.rename_select_all {
+                        self.rename_stem.clear();
+                        self.rename_cursor = 0;
+                        self.rename_select_all = false;
+                    } else if self.rename_cursor > 0 {
+                        self.rename_stem.drain(0..self.rename_cursor);
+                        self.rename_cursor = 0;
+                    }
+                    self.rename_error = None;
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
         match key {
             "backspace" => {
+                cx.stop_propagation();
                 if self.rename_select_all {
                     self.rename_stem.clear();
                     self.rename_cursor = 0;
@@ -234,6 +287,7 @@ impl ViewRsApp {
                 cx.notify();
             }
             "delete" => {
+                cx.stop_propagation();
                 if self.rename_select_all {
                     self.rename_stem.clear();
                     self.rename_cursor = 0;
@@ -246,6 +300,7 @@ impl ViewRsApp {
                 cx.notify();
             }
             "left" => {
+                cx.stop_propagation();
                 if self.rename_select_all {
                     self.rename_select_all = false;
                     self.rename_cursor = 0;
@@ -255,6 +310,7 @@ impl ViewRsApp {
                 cx.notify();
             }
             "right" => {
+                cx.stop_propagation();
                 if self.rename_select_all {
                     self.rename_select_all = false;
                     self.rename_cursor = self.rename_stem.len();
@@ -264,11 +320,13 @@ impl ViewRsApp {
                 cx.notify();
             }
             "home" => {
+                cx.stop_propagation();
                 self.rename_select_all = false;
                 self.rename_cursor = 0;
                 cx.notify();
             }
             "end" => {
+                cx.stop_propagation();
                 self.rename_select_all = false;
                 self.rename_cursor = self.rename_stem.len();
                 cx.notify();

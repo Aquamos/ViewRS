@@ -263,9 +263,15 @@ impl Render for ViewRsApp {
         }
         self.maybe_upgrade_proxy_to_full(window, cx);
 
+        let root_key_context = if self.has_modal_dialog() {
+            "ViewRsModal"
+        } else {
+            "ViewRs"
+        };
+
         let mut canvas = div()
             .id("viewrs-root")
-            .key_context("ViewRs")
+            .key_context(root_key_context)
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()
@@ -274,34 +280,81 @@ impl Render for ViewRsApp {
             .items_center()
             .justify_center()
             .bg(rgb(canvas_bg))
-            .on_action(cx.listener(|this, _: &OpenFile, w, cx| this.open_file_dialog(w, cx)))
-            .on_action(cx.listener(|this, _: &OpenFolder, w, cx| this.open_folder_dialog(w, cx)))
-            .on_action(cx.listener(|this, _: &PrevImage, _, cx| this.step_image(-1, cx)))
-            .on_action(cx.listener(|this, _: &NextImage, _, cx| this.step_image(1, cx)))
-            .on_action(cx.listener(|this, _: &FirstImage, _, cx| this.jump_to_index(0, cx)))
-            .on_action(cx.listener(|this, _: &LastImage, _, cx| {
-                let last = this.files.len().saturating_sub(1);
-                this.jump_to_index(last, cx);
+            .on_action(cx.listener(|this, _: &OpenFile, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.open_file_dialog(w, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &FitWindow, w, cx| this.set_fit_window(w, cx)))
-            .on_action(cx.listener(|this, _: &ActualSize, w, cx| this.set_actual_size(w, cx)))
-            .on_action(
-                cx.listener(|this, _: &ToggleFitOrActual, w, cx| this.toggle_fit_actual(w, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &ToggleFramelessFit, w, cx| this.toggle_frameless_fit(w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ZoomIn, w, cx| this.zoom_center(ZOOM_STEP, w, cx)))
-            .on_action(
-                cx.listener(|this, _: &ZoomOut, w, cx| this.zoom_center(1.0 / ZOOM_STEP, w, cx)),
-            )
+            .on_action(cx.listener(|this, _: &OpenFolder, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.open_folder_dialog(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PrevImage, _, cx| {
+                if !this.has_modal_dialog() {
+                    this.step_image(-1, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextImage, _, cx| {
+                if !this.has_modal_dialog() {
+                    this.step_image(1, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &FirstImage, _, cx| {
+                if !this.has_modal_dialog() {
+                    this.jump_to_index(0, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &LastImage, _, cx| {
+                if !this.has_modal_dialog() {
+                    let last = this.files.len().saturating_sub(1);
+                    this.jump_to_index(last, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &FitWindow, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.set_fit_window(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ActualSize, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.set_actual_size(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFitOrActual, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.toggle_fit_actual(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFramelessFit, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.toggle_frameless_fit(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.zoom_center(ZOOM_STEP, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.zoom_center(1.0 / ZOOM_STEP, w, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &RotateCw, w, cx| {
-                this.rotate_current(Rotation::Cw90, w, cx);
+                if !this.has_modal_dialog() {
+                    this.rotate_current(Rotation::Cw90, w, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &RotateCcw, w, cx| {
-                this.rotate_current(Rotation::Ccw90, w, cx);
+                if !this.has_modal_dialog() {
+                    this.rotate_current(Rotation::Ccw90, w, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleFullscreen, w, cx| {
+                if this.has_modal_dialog() {
+                    return;
+                }
                 this.mark_active();
                 if this.frameless_fit_mode {
                     this.frameless_fit_mode = false;
@@ -313,15 +366,30 @@ impl Render for ViewRsApp {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleSlideshow, w, cx| {
-                this.toggle_slideshow(w, cx);
+                if !this.has_modal_dialog() {
+                    this.toggle_slideshow(w, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Escape, w, cx| this.handle_escape(w, cx)))
             .on_action(cx.listener(|this, _: &CopyImage, _, cx| {
-                this.copy_current_to_clipboard(cx);
+                if !this.has_modal_dialog() {
+                    this.copy_current_to_clipboard(cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &PrintImage, w, cx| this.print_current(w, cx)))
-            .on_action(cx.listener(|this, _: &TrashImage, _, cx| this.trash_current(cx)))
+            .on_action(cx.listener(|this, _: &PrintImage, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.print_current(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &TrashImage, _, cx| {
+                if !this.has_modal_dialog() {
+                    this.trash_current(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleInfo, _, cx| {
+                if this.has_modal_dialog() {
+                    return;
+                }
                 this.mark_active();
                 this.show_info = !this.show_info;
                 if this.show_info {
@@ -330,18 +398,27 @@ impl Render for ViewRsApp {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleCheckerboard, _, cx| {
+                if this.has_modal_dialog() {
+                    return;
+                }
                 this.mark_active();
                 this.show_checkerboard = !this.show_checkerboard;
                 this.persist_settings();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| {
+                if this.has_modal_dialog() {
+                    return;
+                }
                 this.mark_active();
                 this.theme = this.theme.toggle();
                 this.persist_settings();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleFilmstrip, w, cx| {
+                if this.has_modal_dialog() {
+                    return;
+                }
                 this.mark_active();
                 this.show_filmstrip = !this.show_filmstrip;
                 this.persist_settings();
@@ -352,16 +429,24 @@ impl Render for ViewRsApp {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ToggleAnimation, _, cx| {
-                this.toggle_animation(cx);
+                if !this.has_modal_dialog() {
+                    this.toggle_animation(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenExport, _, cx| {
-                this.open_export_dialog(false, cx);
+                if !this.has_modal_dialog() {
+                    this.open_export_dialog(false, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenEditor, _, cx| {
-                this.open_editor_dialog(cx);
+                if !this.has_modal_dialog() {
+                    this.open_editor_dialog(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenAssociations, _, cx| {
-                this.open_assoc_dialog(cx);
+                if !this.has_modal_dialog() {
+                    this.open_assoc_dialog(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &RenameFile, w, cx| {
                 if !this.has_modal_dialog() {
@@ -369,7 +454,9 @@ impl Render for ViewRsApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, _, cx| {
-                this.toggle_always_on_top(cx);
+                if !this.has_modal_dialog() {
+                    this.toggle_always_on_top(cx);
+                }
             }))
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, w, cx| {
                 if let Some(first) = paths.paths().first() {

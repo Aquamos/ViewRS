@@ -87,7 +87,10 @@ macro_rules! sec {
 /// 注册 ViewRS 的全部跨平台快捷键绑定。
 pub fn register_keybindings(cx: &mut App) {
     let context = Some("ViewRs");
+    let modal_context = Some("ViewRsModal");
     cx.bind_keys([
+        // 模态弹窗（重命名/设置/打印/导出/编辑/删除确认等）仅保留 Esc 关闭，彻底隔离画布单键与组合键。
+        KeyBinding::new("escape", Escape, modal_context),
         // 打开文件 / 打开文件夹 / 复制 / 打印（兼容 macOS Cmd 与 Windows/Linux Ctrl）
         KeyBinding::new(sec!("o"), OpenFile, context),
         KeyBinding::new(sec!("shift-o"), OpenFolder, context),

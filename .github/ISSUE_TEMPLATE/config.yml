@@ -1,5 +1,14 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Releases / 下载最新版本
+    url: https://github.com/pandaJS404/ViewRS/releases/latest
+    about: Download Windows, macOS, and Linux installers / 获取 Windows、macOS、Linux 安装包与更新日志
+  - name: Discussions / 社区交流
+    url: https://github.com/pandaJS404/ViewRS/discussions
+    about: Share usage tips, Q&A, and feature ideas / 使用交流、问答与想法讨论
+  - name: Changelog / 更新日志
+    url: https://github.com/pandaJS404/ViewRS/blob/main/CHANGELOG.md
+    about: View release history and feature updates / 查看历次版本更新说明
   - name: Security Policy / 安全漏洞报告
     url: https://github.com/pandaJS404/ViewRS/blob/main/SECURITY.md
     about: Please review our security policy before reporting vulnerabilities / 报告安全漏洞前请先查看安全政策

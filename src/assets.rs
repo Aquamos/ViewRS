@@ -43,6 +43,10 @@ const ICON_ENTRIES: &[(&str, &[u8])] = &[
     ),
     ("icons/info.svg", include_bytes!("../assets/icons/info.svg")),
     (
+        "icons/keyboard.svg",
+        include_bytes!("../assets/icons/keyboard.svg"),
+    ),
+    (
         "icons/maximize.svg",
         include_bytes!("../assets/icons/maximize.svg"),
     ),

@@ -12,6 +12,7 @@ mod render;
 mod settings_dialog;
 mod settings_tabs_display;
 mod settings_tabs_system;
+mod shortcuts;
 mod theme;
 mod toolbar;
 mod viewport_input;

@@ -115,5 +115,6 @@ pub(super) enum SettingsTab {
     Appearance,
     Browsing,
     Associations,
+    Shortcuts,
     About,
 }

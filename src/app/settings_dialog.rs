@@ -490,6 +490,13 @@ impl ViewRsApp {
                         false,
                     ))
                     .child(nav_item(
+                        "settings-tab-shortcuts",
+                        SettingsTab::Shortcuts,
+                        "icons/keyboard.svg",
+                        "快捷键",
+                        false,
+                    ))
+                    .child(nav_item(
                         "settings-tab-about",
                         SettingsTab::About,
                         "icons/info.svg",
@@ -511,6 +518,7 @@ impl ViewRsApp {
             SettingsTab::Appearance => "外观与显示",
             SettingsTab::Browsing => "浏览与播放",
             SettingsTab::Associations => "默认应用",
+            SettingsTab::Shortcuts => "快捷键",
             SettingsTab::About => "关于与更新",
         };
 
@@ -534,6 +542,7 @@ impl ViewRsApp {
             SettingsTab::Associations => {
                 self.render_settings_assoc_tab(content, palette, primary_fg, cx)
             }
+            SettingsTab::Shortcuts => self.render_settings_shortcuts_tab(content, palette),
             SettingsTab::About => {
                 self.render_settings_about_tab(content, palette, primary_fg, has_update, cx)
             }

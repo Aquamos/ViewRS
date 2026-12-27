@@ -862,4 +862,96 @@ impl ViewRsApp {
         }
         content
     }
+
+    pub(super) fn render_settings_shortcuts_tab(
+        &self,
+        mut content: Stateful<Div>,
+        palette: ThemePalette,
+    ) -> Stateful<Div> {
+        use super::shortcuts::{KEYCAP_MONO_FONT, SHORTCUT_GROUPS};
+
+        let key_cap = |text: String| {
+            div()
+                .min_w(px(24.0))
+                .h(px(22.0))
+                .px_1p5()
+                .rounded_md()
+                .bg(rgb(palette.canvas_bg))
+                .border_1()
+                .border_color(rgb(palette.border_color))
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_family(KEYCAP_MONO_FONT)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(palette.text_primary))
+                .child(text)
+        };
+
+        for group in SHORTCUT_GROUPS {
+            let mut card = div()
+                .rounded_xl()
+                .bg(rgb(palette.surface_bg))
+                .border_1()
+                .border_color(rgb(palette.border_color))
+                .overflow_hidden()
+                .flex()
+                .flex_col();
+
+            for (idx, entry) in group.entries.iter().enumerate() {
+                if idx > 0 {
+                    card = card.child(settings_cell_divider(palette));
+                }
+                let mut caps = div().flex().items_center().gap_1();
+                for token in entry.tokens {
+                    if let Some(text) = token.resolve() {
+                        caps = caps.child(key_cap(text));
+                    } else {
+                        caps = caps.child(
+                            div()
+                                .px_0p5()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child("/"),
+                        );
+                    }
+                }
+                card = card.child(
+                    div()
+                        .h(px(40.0))
+                        .px_4()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(palette.text_primary))
+                                .child(entry.label_zh),
+                        )
+                        .child(caps),
+                );
+            }
+
+            content = content.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .px_1()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.text_muted))
+                            .child(group.title_zh),
+                    )
+                    .child(card),
+            );
+        }
+
+        content
+    }
 }

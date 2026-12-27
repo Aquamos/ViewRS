@@ -290,7 +290,7 @@ cargo test
 ```mermaid
 flowchart LR
     Input["命令行 / 拖放 / 对话框"] --> Scanner["scanner.rs<br/>自然序扫描目录"]
-    Scanner --> App["app.rs<br/>GPUI 主视图与交互"]
+    Scanner --> App["app/<br/>GPUI 主视图与交互"]
     App --> Cache["cache.rs<br/>5 张 / 64 MiB LRU 缓存"]
     App --> Preloader["Preloader 双线程<br/>零延迟 ±2 方向预读"]
     App --> Thumbs["ThumbnailLoader 线程<br/>按需 160px SIMD 缩略图"]
@@ -310,7 +310,7 @@ ViewRS/
 ├── docs/images/     # README 实机截图（WebP）
 ├── src/
 │   ├── main.rs      # 应用入口与一体化标题栏配置
-│   ├── app.rs       # 主视图、布局、双主题、Tooltip、Toast 与事件控制
+│   ├── app/         # 主视图与交互控制器（主题/组件/工具栏/视口输入/设置/编辑/导出/打印/渲染）
 │   ├── actions.rs   # 动作定义与跨平台快捷键（cmd/ctrl 自动映射）
 │   ├── assets.rs    # GPUI EmbeddedAssets 静态资源提供器
 │   ├── cache.rs     # 旋转感知 LRU 缓存、缩略图缓存、纹理回收与后台加载队列

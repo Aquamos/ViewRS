@@ -1,0 +1,828 @@
+//! 文件删除确认、原位重命名弹窗与中文 IME 文本输入支持。
+
+use std::ops::Range;
+use std::path::Path;
+
+use arboard::Clipboard;
+use gpui::{
+    Bounds, Context, ElementInputHandler, EntityInputHandler, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Point,
+    StatefulInteractiveElement, Styled, UTF16Selection, Window, canvas as gpui_canvas, div, px,
+    rgb, svg,
+};
+
+use super::ViewRsApp;
+use super::theme::{ThemeMode, ThemePalette};
+
+impl ViewRsApp {
+    pub(super) fn trash_current(&mut self, cx: &mut Context<Self>) {
+        self.mark_active();
+        if self.files.get(self.current_index).is_none() {
+            return;
+        }
+        self.show_trash_confirm = true;
+        cx.notify();
+    }
+
+    pub(super) fn close_trash_confirm(&mut self, cx: &mut Context<Self>) {
+        self.show_trash_confirm = false;
+        cx.notify();
+    }
+
+    fn confirm_trash_current(&mut self, cx: &mut Context<Self>) {
+        self.show_trash_confirm = false;
+        self.mark_active();
+        let Some(path) = self.files.get(self.current_index).cloned() else {
+            cx.notify();
+            return;
+        };
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("图片")
+            .to_owned();
+
+        match trash::delete(&path) {
+            Ok(()) => {
+                self.cache.invalidate_path(&path);
+                self.thumbs.invalidate_path(&path);
+                self.files.remove(self.current_index);
+                self.rotation_turns = 0;
+                if self.files.is_empty() {
+                    self.slideshow_active = false;
+                    self.current_index = 0;
+                    self.current_image = None;
+                    self.metadata = None;
+                } else {
+                    if self.current_index >= self.files.len() {
+                        self.current_index = self.files.len() - 1;
+                    }
+                    self.load_current_image(true, None, cx);
+                }
+                self.show_toast(
+                    format!("已将「{name}」移入系统回收站，可在回收站中还原"),
+                    false,
+                    cx,
+                );
+            }
+            Err(err) => {
+                self.show_toast(format!("移入回收站失败：{err}"), true, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_rename_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.files.get(self.current_index) else {
+            return;
+        };
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|e| format!(".{e}"))
+            .unwrap_or_default();
+        self.mark_active();
+        self.show_trash_confirm = false;
+        self.show_assoc_dialog = false;
+        self.show_print_dialog = false;
+        self.show_export_dialog = false;
+        self.show_editor_dialog = false;
+        self.rename_cursor = stem.len();
+        self.rename_stem = stem;
+        self.rename_ext = ext;
+        self.rename_select_all = true;
+        self.rename_marked_range = None;
+        self.rename_error = None;
+        self.show_rename_dialog = true;
+        window.focus(&self.rename_focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_rename_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_rename_dialog = false;
+        self.rename_marked_range = None;
+        self.rename_error = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn confirm_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(old_path) = self.files.get(self.current_index).cloned() else {
+            self.close_rename_dialog(window, cx);
+            return;
+        };
+        let trimmed = self.rename_stem.trim();
+        if trimmed.is_empty() {
+            self.rename_error = Some("文件名不能为空".to_owned());
+            cx.notify();
+            return;
+        }
+        if trimmed.chars().any(|c| {
+            matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
+        }) || trimmed.ends_with('.')
+        {
+            self.rename_error = Some("文件名不能包含非法字符或以小数点结尾".to_owned());
+            cx.notify();
+            return;
+        }
+        let parent = old_path.parent().unwrap_or_else(|| Path::new("."));
+        let new_file_name = format!("{trimmed}{}", self.rename_ext);
+        let new_path = parent.join(&new_file_name);
+        if new_path == old_path {
+            self.close_rename_dialog(window, cx);
+            return;
+        }
+        let same_ci = old_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|old_n| old_n.eq_ignore_ascii_case(&new_file_name));
+        if !same_ci && new_path.exists() {
+            self.rename_error = Some("当前目录已存在同名文件".to_owned());
+            cx.notify();
+            return;
+        }
+        if let Err(err) = std::fs::rename(&old_path, &new_path) {
+            self.rename_error = Some(format!("重命名失败：{err}"));
+            cx.notify();
+            return;
+        }
+
+        self.files[self.current_index] = new_path.clone();
+        if let Some(cur_img) = self.current_image.as_ref().cloned() {
+            self.cache
+                .insert_rotated(new_path.clone(), self.rotation_turns % 4, cur_img);
+        }
+        if let Some(thumb) = self.thumbs.get(&old_path) {
+            self.thumbs.insert(new_path.clone(), thumb);
+        }
+        self.cache.invalidate_path(&old_path);
+        self.thumbs.invalidate_path(&old_path);
+        if let Some(meta) = self.metadata.as_mut() {
+            meta.file_name = new_file_name.clone();
+        }
+        self.close_rename_dialog(window, cx);
+        self.show_toast(format!("已重命名为：{new_file_name}"), false, cx);
+    }
+
+    fn on_rename_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.show_rename_dialog {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        let cmd_or_ctrl = if cfg!(target_os = "macos") {
+            mods.platform
+        } else {
+            mods.control
+        };
+
+        if key == "escape" {
+            self.close_rename_dialog(window, cx);
+            return;
+        }
+        if key == "enter" {
+            if self.rename_marked_range.is_none() {
+                self.confirm_rename(window, cx);
+            }
+            return;
+        }
+        if cmd_or_ctrl && key.eq_ignore_ascii_case("a") {
+            self.rename_select_all = true;
+            self.rename_cursor = self.rename_stem.len();
+            cx.notify();
+            return;
+        }
+        if cmd_or_ctrl && key.eq_ignore_ascii_case("c") {
+            if let Ok(mut cb) = Clipboard::new() {
+                let _ = cb.set_text(self.rename_stem.clone());
+            }
+            return;
+        }
+        if cmd_or_ctrl && key.eq_ignore_ascii_case("v") {
+            if let Ok(mut cb) = Clipboard::new()
+                && let Ok(text) = cb.get_text()
+            {
+                let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+                if !clean.is_empty() {
+                    self.rename_insert_text(&clean);
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        if self.rename_marked_range.is_some() {
+            return;
+        }
+        match key {
+            "backspace" => {
+                if self.rename_select_all {
+                    self.rename_stem.clear();
+                    self.rename_cursor = 0;
+                    self.rename_select_all = false;
+                } else if self.rename_cursor > 0 {
+                    let prev = prev_char_boundary(&self.rename_stem, self.rename_cursor);
+                    self.rename_stem.drain(prev..self.rename_cursor);
+                    self.rename_cursor = prev;
+                }
+                self.rename_error = None;
+                cx.notify();
+            }
+            "delete" => {
+                if self.rename_select_all {
+                    self.rename_stem.clear();
+                    self.rename_cursor = 0;
+                    self.rename_select_all = false;
+                } else if self.rename_cursor < self.rename_stem.len() {
+                    let next = next_char_boundary(&self.rename_stem, self.rename_cursor);
+                    self.rename_stem.drain(self.rename_cursor..next);
+                }
+                self.rename_error = None;
+                cx.notify();
+            }
+            "left" => {
+                if self.rename_select_all {
+                    self.rename_select_all = false;
+                    self.rename_cursor = 0;
+                } else {
+                    self.rename_cursor = prev_char_boundary(&self.rename_stem, self.rename_cursor);
+                }
+                cx.notify();
+            }
+            "right" => {
+                if self.rename_select_all {
+                    self.rename_select_all = false;
+                    self.rename_cursor = self.rename_stem.len();
+                } else {
+                    self.rename_cursor = next_char_boundary(&self.rename_stem, self.rename_cursor);
+                }
+                cx.notify();
+            }
+            "home" => {
+                self.rename_select_all = false;
+                self.rename_cursor = 0;
+                cx.notify();
+            }
+            "end" => {
+                self.rename_select_all = false;
+                self.rename_cursor = self.rename_stem.len();
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    fn rename_insert_text(&mut self, text: &str) {
+        if self.rename_select_all {
+            self.rename_stem.clear();
+            self.rename_cursor = 0;
+            self.rename_select_all = false;
+        }
+        let pos = self.rename_cursor.min(self.rename_stem.len());
+        self.rename_stem.insert_str(pos, text);
+        self.rename_cursor = pos + text.len();
+        self.rename_error = None;
+    }
+
+    pub(super) fn render_trash_confirm_dialog(
+        &self,
+        palette: ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let overlay_bg = match self.theme {
+            ThemeMode::Dark => gpui::rgba(0x000000b0),
+            ThemeMode::Light => gpui::rgba(0x00000055),
+        };
+        let file_name = self
+            .files
+            .get(self.current_index)
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("当前图片")
+            .to_owned();
+
+        div()
+            .id("trash-confirm-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(overlay_bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .id("trash-confirm-panel")
+                    .w(px(400.0))
+                    .rounded_xl()
+                    .bg(rgb(palette.surface_bg))
+                    .border_1()
+                    .border_color(rgb(palette.border_color))
+                    .px_6()
+                    .py_5()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(palette.text_primary))
+                                    .child("移入回收站"),
+                            )
+                            .child(
+                                div()
+                                    .id("trash-confirm-close")
+                                    .w(px(28.0))
+                                    .h(px(28.0))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_trash_confirm(cx);
+                                    }))
+                                    .child(
+                                        svg()
+                                            .path("icons/x.svg")
+                                            .size(px(14.0))
+                                            .text_color(rgb(palette.text_muted)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.text_primary))
+                            .child(format!("确定将「{file_name}」移入系统回收站？")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("trash-confirm-cancel")
+                                    .h(px(34.0))
+                                    .px_4()
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(rgb(palette.border_color))
+                                    .bg(rgb(palette.canvas_bg))
+                                    .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .text_color(rgb(palette.text_primary))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_trash_confirm(cx);
+                                    }))
+                                    .child("取消"),
+                            )
+                            .child(
+                                div()
+                                    .id("trash-confirm-ok")
+                                    .h(px(34.0))
+                                    .px_4()
+                                    .rounded_lg()
+                                    .bg(rgb(0xd93025))
+                                    .hover(move |s| s.opacity(0.9))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(0xffffff))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_trash_current(cx);
+                                    }))
+                                    .child("移入回收站"),
+                            ),
+                    ),
+            )
+    }
+
+    pub(super) fn render_rename_dialog(
+        &self,
+        palette: ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let primary_fg = match self.theme {
+            ThemeMode::Dark => 0x131314,
+            ThemeMode::Light => 0xffffff,
+        };
+        let overlay_bg = match self.theme {
+            ThemeMode::Dark => gpui::rgba(0x000000b0),
+            ThemeMode::Light => gpui::rgba(0x00000055),
+        };
+        let focus = self.rename_focus.clone();
+        let entity = cx.entity();
+        let cursor = self.rename_cursor.min(self.rename_stem.len());
+        let before = self.rename_stem[..cursor].to_owned();
+        let after = self.rename_stem[cursor..].to_owned();
+        let select_all = self.rename_select_all && !self.rename_stem.is_empty();
+
+        let text_display = if select_all {
+            div().flex().items_center().min_w_0().child(
+                div()
+                    .px(px(2.0))
+                    .rounded(px(3.0))
+                    .bg(rgb(palette.active_bg))
+                    .text_xs()
+                    .text_color(rgb(palette.accent))
+                    .child(self.rename_stem.clone()),
+            )
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.text_primary))
+                        .child(before),
+                )
+                .child(div().w(px(1.5)).h(px(15.0)).bg(rgb(palette.accent)))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.text_primary))
+                        .child(after),
+                )
+        };
+
+        let input_box = div()
+            .id("rename-input-box")
+            .track_focus(&self.rename_focus)
+            .on_key_down(cx.listener(Self::on_rename_key_down))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(36.0))
+            .px_3()
+            .rounded_lg()
+            .bg(rgb(palette.canvas_bg))
+            .border_1()
+            .border_color(rgb(palette.accent))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .cursor_text()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, w, cx| {
+                    this.rename_select_all = false;
+                    this.rename_cursor = this.rename_stem.len();
+                    w.focus(&this.rename_focus, cx);
+                    cx.notify();
+                }),
+            )
+            .child(text_display)
+            .child(
+                gpui_canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, cx| {
+                        window.handle_input(
+                            &focus,
+                            ElementInputHandler::new(bounds, entity.clone()),
+                            cx,
+                        );
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
+
+        let mut panel = div()
+            .id("rename-dialog-panel")
+            .w(px(460.0))
+            .rounded_xl()
+            .bg(rgb(palette.surface_bg))
+            .border_1()
+            .border_color(rgb(palette.border_color))
+            .px_6()
+            .py_5()
+            .flex()
+            .flex_col()
+            .gap_3p5()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_primary))
+                            .child("重命名"),
+                    )
+                    .child(
+                        div()
+                            .id("rename-close-btn")
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded_md()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.close_rename_dialog(w, cx);
+                            }))
+                            .child(
+                                svg()
+                                    .path("icons/x.svg")
+                                    .size(px(14.0))
+                                    .text_color(rgb(palette.text_muted)),
+                            ),
+                    ),
+            )
+            .child(
+                div().flex().items_center().gap_2().child(input_box).child(
+                    div()
+                        .h(px(36.0))
+                        .px_3()
+                        .rounded_lg()
+                        .bg(rgb(palette.canvas_bg))
+                        .border_1()
+                        .border_color(rgb(palette.border_color))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(palette.text_muted))
+                        .child(self.rename_ext.clone()),
+                ),
+            );
+
+        if let Some(ref err) = self.rename_error {
+            panel = panel.child(div().text_xs().text_color(rgb(0xf28b82)).child(err.clone()));
+        }
+
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .child(
+                    div()
+                        .id("rename-cancel-btn")
+                        .h(px(34.0))
+                        .px_4()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(palette.border_color))
+                        .bg(rgb(palette.canvas_bg))
+                        .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(rgb(palette.text_primary))
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.close_rename_dialog(w, cx);
+                        }))
+                        .child("取消"),
+                )
+                .child(
+                    div()
+                        .id("rename-confirm-btn")
+                        .h(px(34.0))
+                        .px_5()
+                        .rounded_lg()
+                        .bg(rgb(palette.accent))
+                        .hover(move |s| s.opacity(0.9))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(primary_fg))
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.confirm_rename(w, cx);
+                        }))
+                        .child("确定"),
+                ),
+        );
+
+        div()
+            .id("rename-dialog-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(overlay_bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(panel)
+    }
+}
+
+fn prev_char_boundary(s: &str, byte_idx: usize) -> usize {
+    let clamped = byte_idx.min(s.len());
+    s[..clamped]
+        .char_indices()
+        .next_back()
+        .map_or(0, |(idx, _)| idx)
+}
+
+fn next_char_boundary(s: &str, byte_idx: usize) -> usize {
+    let clamped = byte_idx.min(s.len());
+    s[clamped..]
+        .chars()
+        .next()
+        .map_or(s.len(), |ch| clamped + ch.len_utf8())
+}
+
+fn utf8_to_utf16_offset(s: &str, utf8_idx: usize) -> usize {
+    s[..utf8_idx.min(s.len())].encode_utf16().count()
+}
+
+fn utf16_to_utf8_offset(s: &str, utf16_idx: usize) -> usize {
+    let mut u16_pos = 0usize;
+    for (byte_idx, ch) in s.char_indices() {
+        if u16_pos >= utf16_idx {
+            return byte_idx;
+        }
+        u16_pos += ch.len_utf16();
+    }
+    s.len()
+}
+
+impl EntityInputHandler for ViewRsApp {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let start = utf16_to_utf8_offset(&self.rename_stem, range.start);
+        let end = utf16_to_utf8_offset(&self.rename_stem, range.end);
+        let clamped_start = start.min(end);
+        let clamped_end = end.max(start);
+        *adjusted_range = Some(
+            utf8_to_utf16_offset(&self.rename_stem, clamped_start)
+                ..utf8_to_utf16_offset(&self.rename_stem, clamped_end),
+        );
+        Some(self.rename_stem[clamped_start..clamped_end].to_owned())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        if self.rename_select_all {
+            Some(UTF16Selection {
+                range: 0..self.rename_stem.encode_utf16().count(),
+                reversed: false,
+            })
+        } else {
+            let pos = utf8_to_utf16_offset(&self.rename_stem, self.rename_cursor);
+            Some(UTF16Selection {
+                range: pos..pos,
+                reversed: false,
+            })
+        }
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        self.rename_marked_range.as_ref().map(|r| {
+            utf8_to_utf16_offset(&self.rename_stem, r.start)
+                ..utf8_to_utf16_offset(&self.rename_stem, r.end)
+        })
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.rename_marked_range = None;
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.show_rename_dialog {
+            return;
+        }
+        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        let replace_range = if let Some(r) = range_utf16 {
+            let s = utf16_to_utf8_offset(&self.rename_stem, r.start);
+            let e = utf16_to_utf8_offset(&self.rename_stem, r.end);
+            s.min(e)..s.max(e)
+        } else if let Some(marked) = self.rename_marked_range.take() {
+            marked
+        } else if self.rename_select_all {
+            self.rename_select_all = false;
+            0..self.rename_stem.len()
+        } else {
+            let pos = self.rename_cursor.min(self.rename_stem.len());
+            pos..pos
+        };
+        let start = replace_range.start.min(self.rename_stem.len());
+        let end = replace_range.end.min(self.rename_stem.len()).max(start);
+        self.rename_stem.replace_range(start..end, &clean);
+        self.rename_cursor = start + clean.len();
+        self.rename_marked_range = None;
+        self.rename_select_all = false;
+        self.rename_error = None;
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.show_rename_dialog {
+            return;
+        }
+        let replace_range = if let Some(r) = range_utf16 {
+            let s = utf16_to_utf8_offset(&self.rename_stem, r.start);
+            let e = utf16_to_utf8_offset(&self.rename_stem, r.end);
+            s.min(e)..s.max(e)
+        } else if let Some(marked) = self.rename_marked_range.take() {
+            marked
+        } else if self.rename_select_all {
+            self.rename_select_all = false;
+            0..self.rename_stem.len()
+        } else {
+            let pos = self.rename_cursor.min(self.rename_stem.len());
+            pos..pos
+        };
+        let start = replace_range.start.min(self.rename_stem.len());
+        let end = replace_range.end.min(self.rename_stem.len()).max(start);
+        self.rename_stem.replace_range(start..end, new_text);
+        if new_text.is_empty() {
+            self.rename_marked_range = None;
+            self.rename_cursor = start;
+        } else {
+            self.rename_marked_range = Some(start..(start + new_text.len()));
+            self.rename_cursor = match new_selected_range_utf16 {
+                Some(sel) => start + utf16_to_utf8_offset(new_text, sel.end),
+                None => start + new_text.len(),
+            };
+        }
+        self.rename_select_all = false;
+        self.rename_error = None;
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(element_bounds)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(self.rename_stem.encode_utf16().count())
+    }
+}

@@ -1,0 +1,731 @@
+//! ViewRS 根视图 `Render` 实现、空状态引导页与快捷键动作路由。
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{
+    Context, ExternalPaths, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window, WindowControlArea, div, img,
+    px, rgb, svg,
+};
+
+use super::ViewRsApp;
+use super::theme::{TOP_BAR_HEIGHT, ThemeMode, ThemePalette, transition_duration_ms};
+use super::widgets::build_tooltip;
+use crate::actions::{
+    ActualSize, CopyImage, Escape, FirstImage, FitWindow, LastImage, NextImage, OpenAssociations,
+    OpenEditor, OpenExport, OpenFile, OpenFolder, PrevImage, PrintImage, RenameFile, RotateCcw,
+    RotateCw, ToggleAlwaysOnTop, ToggleAnimation, ToggleCheckerboard, ToggleFilmstrip,
+    ToggleFitOrActual, ToggleFramelessFit, ToggleFullscreen, ToggleInfo, ToggleSlideshow,
+    ToggleTheme, TrashImage, ZoomIn, ZoomOut,
+};
+use crate::decoder::Rotation;
+use crate::settings::{ToolbarPosition, TransitionMode};
+use crate::updater;
+use crate::viewer::{Viewport, ZOOM_STEP};
+
+impl ViewRsApp {
+    fn render_empty_state(
+        &self,
+        palette: ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .text_color(rgb(palette.text_muted))
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(palette.text_primary))
+                    .child("拖放图片或文件夹到此处"),
+            )
+            .child({
+                let primary_fg = match self.theme {
+                    ThemeMode::Dark => 0x131314,
+                    ThemeMode::Light => 0xffffff,
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .mt_1()
+                    .child(
+                        div()
+                            .id("empty-open-btn")
+                            .h(px(38.0))
+                            .px_5()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(palette.accent))
+                            .hover(move |style| style.opacity(0.9))
+                            .cursor_pointer()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(primary_fg))
+                            .on_click(cx.listener(|this, _, w, cx| this.open_file_dialog(w, cx)))
+                            .child("打开图片…"),
+                    )
+                    .child(
+                        div()
+                            .id("empty-folder-btn")
+                            .h(px(38.0))
+                            .px_5()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .hover(move |style| style.bg(rgb(palette.hover_bg)))
+                            .cursor_pointer()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.text_primary))
+                            .on_click(cx.listener(|this, _, w, cx| this.open_folder_dialog(w, cx)))
+                            .child("打开文件夹…"),
+                    )
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .mt_2()
+                    .text_xs()
+                    .text_color(rgb(palette.text_muted))
+                    .child(format!("ViewRS v{}", updater::CURRENT_VERSION))
+                    .child("·")
+                    .child(
+                        div()
+                            .id("empty-assoc-btn")
+                            .cursor_pointer()
+                            .text_color(rgb(palette.accent))
+                            .hover(move |style| style.opacity(0.8))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_assoc_dialog(cx);
+                            }))
+                            .child("设置"),
+                    ),
+            )
+    }
+}
+
+impl Render for ViewRsApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.theme.palette();
+        let is_fullscreen = window.is_fullscreen();
+        let canvas_bg = if is_fullscreen {
+            0x000000
+        } else {
+            palette.canvas_bg
+        };
+
+        if self.settings.toolbar_disabled() || self.frameless_fit_mode {
+            self.chrome_visible = false;
+        } else if self.settings.toolbar_hide_timeout().is_none() {
+            self.chrome_visible = true;
+        } else if let Some(timeout) = self.settings.toolbar_hide_timeout()
+            && self.current_image.is_some()
+            && !self.show_info
+            && !self.has_modal_dialog()
+            && !self.is_dragging
+            && !self.slideshow_active
+            && self.last_activity.elapsed() > timeout
+        {
+            self.chrome_visible = false;
+        }
+
+        if self.pending_frameless_resize && self.frameless_fit_mode {
+            self.pending_frameless_resize = false;
+            if let Some(image) = self.current_image.as_ref() {
+                let (orig_w, orig_h) = (image.orig_width as f32, image.orig_height as f32);
+                let cur = window.viewport_size();
+                let (budget_w, budget_h) = self.pre_frameless_size.unwrap_or((
+                    f32::from(cur.width).max(1.0),
+                    f32::from(cur.height).max(1.0),
+                ));
+                let (target_w, target_h) =
+                    Viewport::frameless_window_size(orig_w, orig_h, budget_w, budget_h);
+                window.resize(gpui::size(px(target_w), px(target_h)));
+                self.viewport_size = (target_w, target_h);
+                self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
+            }
+        }
+
+        let new_size = self.stage_size(window);
+        if (new_size.0 - self.viewport_size.0).abs() > 0.5
+            || (new_size.1 - self.viewport_size.1).abs() > 0.5
+        {
+            self.viewport_size = new_size;
+            if let Some(image) = self.current_image.as_ref() {
+                self.viewport.on_resize(
+                    image.orig_width as f32,
+                    image.orig_height as f32,
+                    new_size.0,
+                    new_size.1,
+                );
+            }
+        }
+        self.maybe_upgrade_proxy_to_full(window, cx);
+
+        let mut canvas = div()
+            .id("viewrs-root")
+            .key_context("ViewRs")
+            .track_focus(&self.focus_handle)
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(canvas_bg))
+            .on_action(cx.listener(|this, _: &OpenFile, w, cx| this.open_file_dialog(w, cx)))
+            .on_action(cx.listener(|this, _: &OpenFolder, w, cx| this.open_folder_dialog(w, cx)))
+            .on_action(cx.listener(|this, _: &PrevImage, _, cx| this.step_image(-1, cx)))
+            .on_action(cx.listener(|this, _: &NextImage, _, cx| this.step_image(1, cx)))
+            .on_action(cx.listener(|this, _: &FirstImage, _, cx| this.jump_to_index(0, cx)))
+            .on_action(cx.listener(|this, _: &LastImage, _, cx| {
+                let last = this.files.len().saturating_sub(1);
+                this.jump_to_index(last, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FitWindow, w, cx| this.set_fit_window(w, cx)))
+            .on_action(cx.listener(|this, _: &ActualSize, w, cx| this.set_actual_size(w, cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleFitOrActual, w, cx| this.toggle_fit_actual(w, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleFramelessFit, w, cx| this.toggle_frameless_fit(w, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ZoomIn, w, cx| this.zoom_center(ZOOM_STEP, w, cx)))
+            .on_action(
+                cx.listener(|this, _: &ZoomOut, w, cx| this.zoom_center(1.0 / ZOOM_STEP, w, cx)),
+            )
+            .on_action(cx.listener(|this, _: &RotateCw, w, cx| {
+                this.rotate_current(Rotation::Cw90, w, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RotateCcw, w, cx| {
+                this.rotate_current(Rotation::Ccw90, w, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFullscreen, w, cx| {
+                this.mark_active();
+                if this.frameless_fit_mode {
+                    this.frameless_fit_mode = false;
+                    this.pre_frameless_size = None;
+                }
+                w.toggle_fullscreen();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSlideshow, w, cx| {
+                this.toggle_slideshow(w, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Escape, w, cx| this.handle_escape(w, cx)))
+            .on_action(cx.listener(|this, _: &CopyImage, _, cx| {
+                this.copy_current_to_clipboard(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrintImage, w, cx| this.print_current(w, cx)))
+            .on_action(cx.listener(|this, _: &TrashImage, _, cx| this.trash_current(cx)))
+            .on_action(cx.listener(|this, _: &ToggleInfo, _, cx| {
+                this.mark_active();
+                this.show_info = !this.show_info;
+                if this.show_info {
+                    this.ensure_metadata_details_loaded();
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCheckerboard, _, cx| {
+                this.mark_active();
+                this.show_checkerboard = !this.show_checkerboard;
+                this.persist_settings();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTheme, _, cx| {
+                this.mark_active();
+                this.theme = this.theme.toggle();
+                this.persist_settings();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFilmstrip, w, cx| {
+                this.mark_active();
+                this.show_filmstrip = !this.show_filmstrip;
+                this.persist_settings();
+                if this.show_filmstrip && this.files.len() >= 2 {
+                    this.thumb_loader.schedule(&this.files, this.current_index);
+                    this.start_thumb_watcher(w, cx);
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAnimation, _, cx| {
+                this.toggle_animation(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenExport, _, cx| {
+                this.open_export_dialog(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenEditor, _, cx| {
+                this.open_editor_dialog(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenAssociations, _, cx| {
+                this.open_assoc_dialog(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RenameFile, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.open_rename_dialog(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, _, cx| {
+                this.toggle_always_on_top(cx);
+            }))
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, w, cx| {
+                if let Some(first) = paths.paths().first() {
+                    this.open_path(first, w, cx);
+                    if this.show_filmstrip {
+                        this.start_thumb_watcher(w, cx);
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_pinch(cx.listener(Self::on_pinch))
+            .on_scroll(cx.listener(Self::on_scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up));
+
+        let transition_mode = self.settings.transition_mode;
+        let duration_ms = transition_duration_ms(transition_mode);
+        let transition_raw: Option<f32> = if duration_ms <= 0.0 || self.current_image.is_none() {
+            self.transition_pending = false;
+            self.transition_start = None;
+            self.clear_transition_prev(cx);
+            None
+        } else if self.transition_pending {
+            self.transition_pending = false;
+            self.transition_start = Some(Instant::now());
+            window.request_animation_frame();
+            Some(0.0)
+        } else if let Some(started) = self.transition_start {
+            let raw = (started.elapsed().as_secs_f32() * 1000.0 / duration_ms).clamp(0.0, 1.0);
+            if raw >= 1.0 {
+                self.transition_start = None;
+                self.clear_transition_prev(cx);
+                None
+            } else {
+                window.request_animation_frame();
+                Some(raw)
+            }
+        } else {
+            None
+        };
+
+        if let Some(image) = self.current_image.as_ref() {
+            let top_inset = if self.chrome_is_overlay(is_fullscreen) {
+                0.0
+            } else {
+                TOP_BAR_HEIGHT
+            };
+            let bottom_inset = self.bottom_stage_inset(is_fullscreen);
+
+            let slide_dist = (self.viewport_size.0 * 0.36).clamp(180.0, 420.0);
+            let (anim_dx, anim_scale, anim_opacity, prev_dx, prev_scale, prev_opacity) =
+                match (transition_mode, transition_raw) {
+                    (TransitionMode::None, _) | (_, None) => {
+                        (0.0_f32, 1.0_f32, 1.0_f32, 0.0_f32, 1.0_f32, 0.0_f32)
+                    }
+                    (TransitionMode::Fade, Some(raw)) => {
+                        let ease = 1.0 - (1.0 - raw).powi(3);
+                        (0.0, 1.0, ease, 0.0, 1.0, 1.0 - ease)
+                    }
+                    (TransitionMode::Slide, Some(raw)) => {
+                        let ease = 1.0 - (1.0 - raw).powi(4);
+                        let dir = f32::from(self.transition_dir);
+                        let in_dx = dir * slide_dist * (1.0 - ease);
+                        let out_dx = -dir * slide_dist * ease;
+                        let in_alpha = ease.powf(0.65);
+                        let out_alpha = (1.0 - ease).powf(1.15);
+                        (in_dx, 1.0, in_alpha, out_dx, 1.0, out_alpha)
+                    }
+                    (TransitionMode::Zoom, Some(raw)) => {
+                        let ease = 1.0 - (1.0 - raw).powi(4);
+                        (
+                            0.0,
+                            0.90 + 0.10 * ease,
+                            ease.powf(0.75),
+                            0.0,
+                            1.0 + 0.04 * ease,
+                            (1.0 - ease).powf(1.2),
+                        )
+                    }
+                };
+
+            let draw_w = image.orig_width as f32 * self.viewport.zoom();
+            let draw_h = image.orig_height as f32 * self.viewport.zoom();
+            // 使用唯一键 (当前索引, 旋转次数, 代理/原图标志) 避免 GPUI 复用旧布局或纹理节点。
+            let frame_id = (
+                "image-frame",
+                self.current_index.wrapping_mul(8)
+                    + usize::from(self.rotation_turns % 4)
+                    + usize::from(!image.is_proxy) * 4,
+            );
+
+            let mut frame = div()
+                .id(frame_id)
+                .relative()
+                .flex_shrink_0()
+                .left(px(self.viewport.pan_x() + anim_dx))
+                .top(px(self.viewport.pan_y()))
+                .w(px(draw_w * anim_scale))
+                .h(px(draw_h * anim_scale))
+                .opacity(anim_opacity);
+
+            if self.show_checkerboard {
+                frame = frame
+                    .bg(rgb(palette.checker_bg))
+                    .border_1()
+                    .border_color(rgb(palette.border_color));
+            }
+
+            let active_render_image = image
+                .animation
+                .as_ref()
+                .and_then(|anim| anim.frame_at(self.anim_frame_idx))
+                .map_or_else(
+                    || Arc::clone(&image.render_image),
+                    |frame| Arc::clone(&frame.render_image),
+                );
+            frame = frame.child(img(active_render_image).size_full());
+
+            // 独立 Flex 画布舞台：pan_x / pan_y 为 0 时严格水平垂直居中，不再依赖易陈旧的绝对坐标。
+            let mut stage = div()
+                .absolute()
+                .top(px(top_inset))
+                .bottom(px(bottom_inset))
+                .left_0()
+                .right_0()
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center();
+
+            if prev_opacity > 0.005
+                && let Some(prev) = self.transition_prev.as_ref()
+            {
+                let mut prev_frame = div()
+                    .id(("image-prev-frame", prev.frame_id_seed))
+                    .relative()
+                    .flex_shrink_0()
+                    .left(px(prev.pan_x + prev_dx))
+                    .top(px(prev.pan_y))
+                    .w(px(prev.draw_w * prev_scale))
+                    .h(px(prev.draw_h * prev_scale))
+                    .opacity(prev_opacity);
+                if self.show_checkerboard {
+                    prev_frame = prev_frame
+                        .bg(rgb(palette.checker_bg))
+                        .border_1()
+                        .border_color(rgb(palette.border_color));
+                }
+                prev_frame =
+                    prev_frame.child(img(Arc::clone(&prev.image.render_image)).size_full());
+                stage = stage.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(prev_frame),
+                );
+            }
+
+            stage = stage.child(frame);
+            if self.canvas_window_drag_active() {
+                let mut drag_layer = div()
+                    .id("frameless-window-drag")
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .window_control_area(WindowControlArea::Drag);
+                drag_layer = if self.frameless_fit_mode {
+                    drag_layer.top_0()
+                } else {
+                    // 顶部留出 22px 感应条，避免 HTCAPTION 拦截顶部边缘呼出顶栏。
+                    drag_layer.top(px(22.0))
+                };
+                stage = stage.child(drag_layer);
+            }
+            stage = if self.is_dragging {
+                stage.cursor_grabbing()
+            } else {
+                stage.cursor_grab()
+            };
+
+            let show_nav_buttons = self.files.len() > 1
+                && !self.has_modal_dialog()
+                && !self.frameless_fit_mode
+                && !self.settings.nav_buttons_disabled()
+                && (self.settings.nav_buttons_hide_timeout().is_none() || self.nav_buttons_visible);
+            if show_nav_buttons {
+                let theme = self.theme;
+                stage = stage
+                    .child(
+                        div()
+                            .id("stage-prev-btn")
+                            .tooltip(build_tooltip("上一张（←）", theme))
+                            .absolute()
+                            .left_4()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .rounded_full()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .opacity(0.72)
+                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| this.step_image(-1, cx)))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-left.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(palette.text_primary)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("stage-next-btn")
+                            .tooltip(build_tooltip("下一张（→）", theme))
+                            .absolute()
+                            .right_4()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .rounded_full()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .opacity(0.72)
+                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| this.step_image(1, cx)))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-right.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(palette.text_primary)),
+                            ),
+                    );
+            }
+
+            canvas = canvas.child(stage);
+        } else if !self.files.is_empty() {
+            let top_inset = if self.chrome_is_overlay(is_fullscreen) {
+                0.0
+            } else {
+                TOP_BAR_HEIGHT
+            };
+            let bottom_inset = self.bottom_stage_inset(is_fullscreen);
+            let file_name = self
+                .files
+                .get(self.current_index)
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let err_msg = self
+                .load_error
+                .clone()
+                .unwrap_or_else(|| "无法读取该图片".to_owned());
+            let mut err_stage = div()
+                .relative()
+                .size_full()
+                .pt(px(top_inset))
+                .pb(px(bottom_inset))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(palette.text_primary))
+                        .child(file_name),
+                )
+                .child(
+                    div()
+                        .max_w(px(460.0))
+                        .px_4()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child(err_msg),
+                );
+            let show_nav_buttons = self.files.len() > 1
+                && !self.has_modal_dialog()
+                && !self.frameless_fit_mode
+                && !self.settings.nav_buttons_disabled()
+                && (self.settings.nav_buttons_hide_timeout().is_none() || self.nav_buttons_visible);
+            if show_nav_buttons {
+                let theme = self.theme;
+                err_stage = err_stage
+                    .child(
+                        div()
+                            .id("stage-prev-btn")
+                            .tooltip(build_tooltip("上一张（←）", theme))
+                            .absolute()
+                            .left_4()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .rounded_full()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .opacity(0.72)
+                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| this.step_image(-1, cx)))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-left.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(palette.text_primary)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("stage-next-btn")
+                            .tooltip(build_tooltip("下一张（→）", theme))
+                            .absolute()
+                            .right_4()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .rounded_full()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .opacity(0.72)
+                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| this.step_image(1, cx)))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-right.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(palette.text_primary)),
+                            ),
+                    );
+            }
+            canvas = canvas.child(err_stage);
+        } else {
+            canvas = canvas.child(self.render_empty_state(palette, cx));
+        }
+
+        if self.should_show_chrome() {
+            canvas = canvas.child(self.render_top_bar(palette, window.is_fullscreen(), cx));
+            if !self.files.is_empty() && self.show_filmstrip && self.files.len() >= 2 {
+                canvas = canvas.child(self.render_filmstrip(palette, cx));
+            }
+            if !self.files.is_empty() || self.settings.toolbar_position == ToolbarPosition::Bottom {
+                canvas =
+                    canvas.child(self.render_bottom_progress(palette, window.is_fullscreen(), cx));
+            }
+        }
+
+        if self.show_info && self.metadata.is_some() {
+            canvas = canvas.child(self.render_info_overlay(palette, cx));
+        }
+
+        if self.show_print_dialog
+            && let Some(image) = self.current_image.as_ref()
+        {
+            canvas = canvas.child(self.render_print_dialog(image, palette, cx));
+        }
+
+        if self.show_export_dialog
+            && let Some(image) = self.current_image.as_ref()
+        {
+            canvas = canvas.child(self.render_export_dialog(image, palette, cx));
+        }
+
+        if self.show_editor_dialog {
+            canvas = canvas.child(self.render_editor_dialog(palette, window, cx));
+        }
+
+        if self.show_whats_new {
+            canvas = canvas.child(self.render_whats_new_dialog(palette, cx));
+        }
+
+        if self.show_assoc_dialog {
+            canvas = canvas.child(self.render_assoc_dialog(palette, cx));
+        }
+
+        if self.show_trash_confirm {
+            canvas = canvas.child(self.render_trash_confirm_dialog(palette, cx));
+        }
+
+        if self.show_rename_dialog {
+            canvas = canvas.child(self.render_rename_dialog(palette, cx));
+        }
+
+        if let Some(ref message) = self.toast {
+            canvas = canvas.child(
+                div()
+                    .id("toast-pill")
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.clear_toast(cx);
+                    }))
+                    .absolute()
+                    .bottom(px(if !self.should_show_chrome() {
+                        14.0
+                    } else if self.show_filmstrip && self.files.len() >= 2 {
+                        112.0
+                    } else {
+                        48.0
+                    }))
+                    .max_w(px(if !self.should_show_chrome() {
+                        (self.viewport_size.0 - 20.0).clamp(140.0, 560.0)
+                    } else {
+                        560.0
+                    }))
+                    .px_4()
+                    .py_2()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .truncate()
+                    .rounded_full()
+                    .bg(rgb(palette.surface_bg))
+                    .border_1()
+                    .border_color(rgb(palette.border_color))
+                    .text_xs()
+                    .text_color(rgb(palette.text_primary))
+                    .child(message.clone()),
+            );
+        }
+
+        canvas
+    }
+}

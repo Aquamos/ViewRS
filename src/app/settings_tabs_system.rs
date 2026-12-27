@@ -1,0 +1,865 @@
+//! 设置中心「默认应用」及「关于与更新」标签页。
+
+use gpui::{
+    Context, Div, FontWeight, InteractiveElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, img, px, rgb, svg,
+};
+
+use super::ViewRsApp;
+use super::theme::ThemePalette;
+use super::widgets::{assoc_icon_style, settings_cell_divider, settings_switch_pill};
+use crate::associations;
+use crate::metadata::open_map_url;
+use crate::updater;
+
+impl ViewRsApp {
+    pub(super) fn render_settings_assoc_tab(
+        &self,
+        mut content: Stateful<Div>,
+        palette: ThemePalette,
+        primary_fg: u32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let cell_divider = || settings_cell_divider(palette);
+
+        let total = self.assoc_items.len();
+        let selected_count = self.assoc_selected.len();
+
+        let quick_btn =
+            |id: &'static str,
+             label: &'static str,
+             on_click: fn(&mut ViewRsApp, &mut Context<ViewRsApp>)| {
+                div()
+                    .id(id)
+                    .h(px(24.0))
+                    .px_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(rgb(palette.surface_bg))
+                    .border_1()
+                    .border_color(rgb(palette.border_color))
+                    .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(rgb(palette.text_primary))
+                    .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+                    .child(label)
+            };
+
+        let mut assoc_rows = div()
+            .id("assoc-grid-scroll")
+            .max_h(px(330.0))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col();
+
+        if self.assoc_loading && self.assoc_items.is_empty() {
+            assoc_rows = assoc_rows.child(
+                div()
+                    .w_full()
+                    .py_8()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(rgb(palette.text_muted))
+                    .child("正在读取系统文件关联…"),
+            );
+        } else {
+            for (idx, item) in self.assoc_items.iter().enumerate() {
+                if idx > 0 {
+                    assoc_rows = assoc_rows.child(cell_divider());
+                }
+                let checked = self.assoc_selected.contains(item.ext);
+                let ext_left = item.ext.to_owned();
+                let ext_switch = item.ext.to_owned();
+                let needs_apply_first = checked && !item.registered && !item.is_default;
+                let needs_os_switch = checked && !item.is_default;
+                let handler_label = if needs_os_switch {
+                    format!("{} · 去切换 ›", item.current_handler)
+                } else {
+                    item.current_handler.clone()
+                };
+                let handler_color = if item.is_default || needs_os_switch {
+                    palette.accent
+                } else {
+                    palette.text_muted
+                };
+                let handler_bg = if needs_os_switch {
+                    palette.canvas_bg
+                } else {
+                    palette.surface_bg
+                };
+                let handler_border = if needs_os_switch {
+                    palette.accent
+                } else {
+                    palette.border_color
+                };
+                let (icon_path, badge_bg, icon_fg) =
+                    assoc_icon_style(item.ext, self.theme, palette);
+                let toggle_knob = div()
+                    .id(("assoc-switch", idx))
+                    .w(px(36.0))
+                    .h(px(20.0))
+                    .px(px(2.0))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .bg(rgb(if checked {
+                        palette.accent
+                    } else {
+                        palette.track_bg
+                    }))
+                    .flex()
+                    .items_center()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.assoc_selected.contains(&ext_switch) {
+                            this.assoc_selected.remove(&ext_switch);
+                        } else {
+                            this.assoc_selected.insert(ext_switch.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded_full()
+                            .bg(rgb(if checked {
+                                primary_fg
+                            } else {
+                                palette.text_muted
+                            })),
+                    );
+                let toggle_knob = if checked {
+                    toggle_knob.justify_end()
+                } else {
+                    toggle_knob.justify_start()
+                };
+
+                assoc_rows = assoc_rows.child(
+                    div()
+                        .id(("assoc-item", idx))
+                        .h(px(46.0))
+                        .px_4()
+                        .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .id(("assoc-left", idx))
+                                .flex_1()
+                                .h_full()
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .min_w_0()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.assoc_selected.contains(&ext_left) {
+                                        this.assoc_selected.remove(&ext_left);
+                                    } else {
+                                        this.assoc_selected.insert(ext_left.clone());
+                                    }
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .w(px(28.0))
+                                        .h(px(28.0))
+                                        .rounded_lg()
+                                        .flex_shrink_0()
+                                        .bg(rgb(badge_bg))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            svg()
+                                                .path(icon_path)
+                                                .size(px(14.0))
+                                                .text_color(rgb(icon_fg)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(palette.text_primary))
+                                        .child(format!(".{}", item.ext)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id(("assoc-handler", idx))
+                                        .h(px(24.0))
+                                        .px_2()
+                                        .rounded_md()
+                                        .cursor_pointer()
+                                        .bg(rgb(handler_bg))
+                                        .border_1()
+                                        .border_color(rgb(handler_border))
+                                        .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_xs()
+                                        .text_color(rgb(handler_color))
+                                        .truncate()
+                                        .max_w(px(140.0))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if needs_apply_first {
+                                                this.apply_associations(cx);
+                                            } else {
+                                                this.open_system_default_apps(cx);
+                                            }
+                                        }))
+                                        .child(handler_label),
+                                )
+                                .child(toggle_knob),
+                        ),
+                );
+            }
+        }
+
+        let mut assoc_card = div()
+            .rounded_xl()
+            .bg(rgb(palette.surface_bg))
+            .border_1()
+            .border_color(rgb(palette.border_color))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(assoc_rows);
+
+        if let Some(ref notice) = self.assoc_notice {
+            assoc_card = assoc_card
+                .child(div().h(px(1.0)).bg(rgb(palette.border_color)))
+                .child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .text_xs()
+                        .text_color(rgb(palette.accent))
+                        .child(notice.clone()),
+                );
+        }
+
+        assoc_card = assoc_card
+            .child(div().h(px(1.0)).bg(rgb(palette.border_color)))
+            .child(
+                div()
+                    .h(px(48.0))
+                    .px_4()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .id("assoc-os-settings-btn")
+                            .h(px(30.0))
+                            .px_3()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .bg(rgb(palette.canvas_bg))
+                            .hover(move |style| style.bg(rgb(palette.hover_bg)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(rgb(palette.text_primary))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_system_default_apps(cx);
+                            }))
+                            .child("系统默认应用…"),
+                    )
+                    .child(
+                        div()
+                            .id("assoc-apply-btn")
+                            .h(px(30.0))
+                            .px_4()
+                            .rounded_lg()
+                            .bg(rgb(palette.accent))
+                            .hover(move |style| style.opacity(0.9))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(primary_fg))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.apply_associations(cx);
+                            }))
+                            .child(if self.assoc_applying {
+                                "应用中…"
+                            } else {
+                                "应用"
+                            }),
+                    ),
+            );
+
+        content = content.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child(format!("支持格式 · 已选 {selected_count} / {total}")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(quick_btn("assoc-common-btn", "常用", |this, cx| {
+                                    this.assoc_selected = associations::common_extensions();
+                                    cx.notify();
+                                }))
+                                .child(quick_btn("assoc-all-btn", "全选", |this, cx| {
+                                    this.assoc_selected = associations::all_supported_extensions();
+                                    cx.notify();
+                                }))
+                                .child(quick_btn("assoc-none-btn", "清空", |this, cx| {
+                                    this.assoc_selected.clear();
+                                    cx.notify();
+                                }))
+                                .child(quick_btn(
+                                    "assoc-refresh-btn",
+                                    if self.assoc_loading {
+                                        "刷新中…"
+                                    } else {
+                                        "刷新"
+                                    },
+                                    |this, cx| {
+                                        this.refresh_associations(cx);
+                                    },
+                                )),
+                        ),
+                )
+                .child(assoc_card),
+        );
+        content
+    }
+
+    pub(super) fn render_settings_about_tab(
+        &self,
+        mut content: Stateful<Div>,
+        palette: ThemePalette,
+        primary_fg: u32,
+        has_update: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let switch_pill =
+            |id: &'static str,
+             on: bool,
+             on_toggle: fn(&mut ViewRsApp, &mut Window, &mut Context<ViewRsApp>)| {
+                settings_switch_pill(id, on, palette, primary_fg, on_toggle, cx)
+            };
+        let cell_divider = || settings_cell_divider(palette);
+
+        let update_btn_label = if self.update_checking {
+            "检查中…".to_owned()
+        } else if let Some(ref u) = self.available_update {
+            format!("更新 v{}", u.version)
+        } else {
+            "检查更新".to_owned()
+        };
+
+        content = content
+            .child(
+                div()
+                    .rounded_xl()
+                    .bg(rgb(palette.surface_bg))
+                    .border_1()
+                    .border_color(rgb(palette.border_color))
+                    .p_4()
+                    .flex()
+                    .items_center()
+                    .gap_3p5()
+                    .child(img("app-icon.png").w(px(44.0)).h(px(44.0)).flex_shrink_0())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(palette.text_primary))
+                                            .child("ViewRS"),
+                                    )
+                                    .child(
+                                        div().text_xs().text_color(rgb(palette.text_muted)).child(
+                                            format!(
+                                                "v{}  ·  MIT License",
+                                                updater::CURRENT_VERSION
+                                            ),
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(palette.text_primary))
+                                    .child("基于 Rust 与 GPUI 构建的极简高速跨平台看图器"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(palette.text_muted))
+                                    .child("A minimalist image viewer built with Rust & GPUI."),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .px_1()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.text_muted))
+                            .child("更新与配置"),
+                    )
+                    .child(
+                        div()
+                            .rounded_xl()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .h(px(48.0))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                svg()
+                                                    .path("icons/play.svg")
+                                                    .size(px(15.0))
+                                                    .text_color(rgb(palette.text_muted)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .child("自动检查更新"),
+                                            ),
+                                    )
+                                    .child(switch_pill(
+                                        "settings-auto-update-toggle",
+                                        self.settings.auto_check_updates,
+                                        |this, _, cx| {
+                                            this.settings.auto_check_updates =
+                                                !this.settings.auto_check_updates;
+                                            this.persist_settings();
+                                            cx.notify();
+                                        },
+                                    )),
+                            )
+                            .child(cell_divider())
+                            .child(
+                                div()
+                                    .h(px(48.0))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                svg()
+                                                    .path("icons/settings.svg")
+                                                    .size(px(15.0))
+                                                    .text_color(rgb(palette.text_muted)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .child("软件更新"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("settings-check-update-btn")
+                                            .h(px(28.0))
+                                            .px_3()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .bg(rgb(if has_update {
+                                                palette.accent
+                                            } else {
+                                                palette.canvas_bg
+                                            }))
+                                            .border_1()
+                                            .border_color(rgb(if has_update {
+                                                palette.accent
+                                            } else {
+                                                palette.border_color
+                                            }))
+                                            .hover(move |s| s.opacity(0.9))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_xs()
+                                            .font_weight(if has_update {
+                                                FontWeight::MEDIUM
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(rgb(if has_update {
+                                                primary_fg
+                                            } else {
+                                                palette.text_primary
+                                            }))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if this.available_update.is_some() {
+                                                    this.start_update_download(cx);
+                                                } else {
+                                                    this.check_updates_manual(cx);
+                                                }
+                                            }))
+                                            .child(if self.update_downloading {
+                                                "更新中…".to_owned()
+                                            } else if self.available_update.is_some() {
+                                                "立即更新".to_owned()
+                                            } else {
+                                                update_btn_label
+                                            }),
+                                    ),
+                            )
+                            .child(cell_divider())
+                            .child(
+                                div()
+                                    .h(px(48.0))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                svg()
+                                                    .path("icons/rotate-ccw.svg")
+                                                    .size(px(15.0))
+                                                    .text_color(rgb(palette.text_muted)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .child("恢复默认设置"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("settings-reset-btn")
+                                            .h(px(28.0))
+                                            .px_3()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .bg(rgb(palette.canvas_bg))
+                                            .border_1()
+                                            .border_color(rgb(palette.border_color))
+                                            .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_xs()
+                                            .text_color(rgb(palette.text_primary))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.reset_settings_to_default(cx);
+                                            }))
+                                            .child("重置"),
+                                    ),
+                            )
+                            .child(cell_divider())
+                            .child(
+                                div()
+                                    .h(px(48.0))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                svg()
+                                                    .path("icons/info.svg")
+                                                    .size(px(15.0))
+                                                    .text_color(rgb(palette.text_muted)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .child("问题反馈"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("settings-feedback-btn")
+                                            .h(px(28.0))
+                                            .px_3()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .bg(rgb(palette.canvas_bg))
+                                            .border_1()
+                                            .border_color(rgb(palette.border_color))
+                                            .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_xs()
+                                            .text_color(rgb(palette.text_primary))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Err(err) = open_map_url(updater::ISSUES_PAGE)
+                                                {
+                                                    this.show_toast(err, true, cx);
+                                                }
+                                            }))
+                                            .child("GitHub Issues ↗"),
+                                    ),
+                            ),
+                    ),
+            );
+
+        if let Some(ref info) = self.available_update {
+            let can_auto = info.can_auto_upgrade();
+            let note_lines = updater::format_notes_for_ui(&info.notes);
+            let mut update_card = div()
+                .rounded_xl()
+                .bg(rgb(palette.surface_bg))
+                .border_1()
+                .border_color(rgb(palette.border_color))
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_2p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(palette.text_primary))
+                                        .child(format!("发现新版本 v{}", info.version)),
+                                )
+                                .child(div().text_xs().text_color(rgb(palette.text_muted)).child(
+                                    format!("v{} → v{}", updater::CURRENT_VERSION, info.version),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .id("settings-update-web-btn")
+                                .h(px(24.0))
+                                .px_2()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(palette.border_color))
+                                .bg(rgb(palette.canvas_bg))
+                                .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_update_release_page(cx);
+                                }))
+                                .child("发布页 ↗"),
+                        ),
+                );
+
+            if !note_lines.is_empty() {
+                let mut notes_box = div()
+                    .id("settings-update-notes")
+                    .max_h(px(150.0))
+                    .overflow_y_scroll()
+                    .p_2p5()
+                    .rounded_lg()
+                    .bg(rgb(palette.canvas_bg))
+                    .border_1()
+                    .border_color(rgb(palette.border_color))
+                    .flex()
+                    .flex_col()
+                    .gap_1();
+                for (idx, (is_heading, text)) in note_lines.into_iter().enumerate() {
+                    if is_heading {
+                        let mut h = div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.text_primary))
+                            .child(text);
+                        if idx > 0 {
+                            h = h.pt_1();
+                        }
+                        notes_box = notes_box.child(h);
+                    } else {
+                        notes_box = notes_box.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.text_muted))
+                                .child(text),
+                        );
+                    }
+                }
+                update_card = update_card.child(notes_box);
+            }
+
+            if self.update_downloading {
+                let (stage, downloaded, total) = self
+                    .update_progress
+                    .as_ref()
+                    .map_or((0, 0, 0), |p| p.snapshot());
+                let (status_left, status_right, bar_ratio) = match stage {
+                    0 => ("准备下载…".to_owned(), String::new(), 0.06_f32),
+                    1 => {
+                        let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
+                        if total > 0 {
+                            let tot_mb = total as f64 / (1024.0 * 1024.0);
+                            let ratio = (downloaded as f32 / total as f32).clamp(0.0, 1.0);
+                            (
+                                format!("正在下载 · {dl_mb:.1} / {tot_mb:.1} MB"),
+                                format!("{:.0}%", ratio * 100.0),
+                                ratio,
+                            )
+                        } else {
+                            (format!("正在下载 · {dl_mb:.1} MB"), String::new(), 0.35_f32)
+                        }
+                    }
+                    2 => ("校验安装包…".to_owned(), "100%".to_owned(), 1.0_f32),
+                    _ => ("正在启动更新…".to_owned(), "100%".to_owned(), 1.0_f32),
+                };
+                update_card = update_card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_xs()
+                                .child(div().text_color(rgb(palette.text_muted)).child(status_left))
+                                .child(div().text_color(rgb(palette.accent)).child(status_right)),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(6.0))
+                                .rounded_full()
+                                .bg(rgb(palette.track_bg))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(bar_ratio))
+                                        .rounded_full()
+                                        .bg(rgb(palette.accent)),
+                                ),
+                        ),
+                );
+            } else if let Some(ref err) = self.update_error {
+                update_card =
+                    update_card.child(div().text_xs().text_color(rgb(0xe57373)).child(err.clone()));
+            }
+
+            update_card = update_card.child(
+                div().flex().items_center().justify_end().child(
+                    div()
+                        .id("settings-update-now-btn")
+                        .h(px(30.0))
+                        .px_4()
+                        .rounded_lg()
+                        .bg(rgb(palette.accent))
+                        .hover(move |s| s.opacity(0.9))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(primary_fg))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.start_update_download(cx);
+                        }))
+                        .child(if self.update_downloading {
+                            "更新中…"
+                        } else if can_auto {
+                            "立即更新"
+                        } else {
+                            "前往下载"
+                        }),
+                ),
+            );
+
+            content = content.child(update_card);
+        }
+        content
+    }
+}

@@ -1,0 +1,1006 @@
+//! ViewRS 主界面视图与交互控制器模块入口。
+//!
+//! 采用干净克制的极简双主题设计语言，按功能域拆分为主题常量、通用小组件、
+//! 工具栏/浮层、视口与键鼠输入、文件弹窗、设置中心、图片编辑、批量导出与打印等子模块。
+
+mod editor_dialog;
+mod export_dialog;
+mod file_dialogs;
+mod print_dialog;
+mod render;
+mod settings_dialog;
+mod settings_tabs_display;
+mod settings_tabs_system;
+mod theme;
+mod toolbar;
+mod viewport_input;
+mod widgets;
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use arboard::{Clipboard, ImageData};
+use gpui::{App, Context, FocusHandle, Focusable, Pixels, Point, RenderImage, Window, px};
+
+pub use theme::ThemeMode;
+use theme::{CropDragMode, SettingsTab, TOAST_ERROR_DURATION, TOAST_INFO_DURATION, TransitionPrev};
+use widgets::{current_viewport_size, sanitize_toast_message};
+
+use crate::associations::ExtensionStatus;
+use crate::cache::{ImageCache, Preloader, THUMBNAIL_MAX_EDGE, ThumbnailCache, ThumbnailLoader};
+use crate::decoder::{self, DecodedImage, Rotation};
+use crate::editor::{EditAdjustments, ExportSettings};
+use crate::metadata::ImageMetadata;
+use crate::print;
+use crate::scanner;
+use crate::settings::{self, AppSettings, TransitionMode};
+use crate::updater::{self, UpdateInfo};
+use crate::viewer::Viewport;
+
+pub struct ViewRsApp {
+    focus_handle: FocusHandle,
+    files: Vec<PathBuf>,
+    current_index: usize,
+    rotation_turns: u8,
+    current_image: Option<Arc<DecodedImage>>,
+    load_error: Option<String>,
+    metadata: Option<ImageMetadata>,
+    cache: ImageCache,
+    preloader: Preloader,
+    thumbs: ThumbnailCache,
+    thumb_loader: ThumbnailLoader,
+    last_thumb_revision: u64,
+    thumb_poll_generation: u64,
+    viewport: Viewport,
+    theme: ThemeMode,
+    show_info: bool,
+    show_checkerboard: bool,
+    show_filmstrip: bool,
+    slideshow_active: bool,
+    slideshow_generation: u64,
+    chrome_visible: bool,
+    chrome_hide_timer_active: bool,
+    peeking_top_bar: bool,
+    frameless_fit_mode: bool,
+    pre_frameless_size: Option<(f32, f32)>,
+    pending_frameless_resize: bool,
+    nav_buttons_visible: bool,
+    nav_hide_timer_active: bool,
+    transition_pending: bool,
+    transition_start: Option<Instant>,
+    transition_dir: i8,
+    transition_prev: Option<TransitionPrev>,
+    last_activity: Instant,
+    is_dragging: bool,
+    last_mouse_pos: Option<Point<Pixels>>,
+    viewport_size: (f32, f32),
+    toast: Option<String>,
+    toast_seq: u64,
+    show_print_dialog: bool,
+    print_settings: print::PrintSettings,
+    available_printers: Vec<String>,
+    printers_loading: bool,
+    print_submitting: bool,
+    print_selected: BTreeSet<usize>,
+    print_preview_cursor: usize,
+    print_preview_image: Option<Arc<DecodedImage>>,
+    print_show_picker: bool,
+    anim_playing: bool,
+    anim_frame_idx: usize,
+    anim_generation: u64,
+    available_update: Option<UpdateInfo>,
+    update_checking: bool,
+    update_downloading: bool,
+    update_progress: Option<Arc<updater::DownloadProgress>>,
+    update_error: Option<String>,
+    show_whats_new: bool,
+    show_export_dialog: bool,
+    export_settings: ExportSettings,
+    export_selected: BTreeSet<usize>,
+    export_preview_cursor: usize,
+    export_preview_image: Option<Arc<DecodedImage>>,
+    export_show_picker: bool,
+    export_submitting: bool,
+    export_from_editor: bool,
+    show_editor_dialog: bool,
+    editor_base_rgba: Option<Arc<image::RgbaImage>>,
+    editor_edits: EditAdjustments,
+    editor_preview: Option<Arc<RenderImage>>,
+    editor_crop_drag: Option<CropDragMode>,
+    editor_saving: bool,
+    show_assoc_dialog: bool,
+    assoc_loading: bool,
+    assoc_applying: bool,
+    assoc_items: Vec<ExtensionStatus>,
+    assoc_selected: BTreeSet<String>,
+    assoc_notice: Option<String>,
+    assoc_last_refreshed: Option<Instant>,
+    show_trash_confirm: bool,
+    show_rename_dialog: bool,
+    rename_focus: FocusHandle,
+    rename_stem: String,
+    rename_ext: String,
+    rename_cursor: usize,
+    rename_select_all: bool,
+    rename_marked_range: Option<Range<usize>>,
+    rename_error: Option<String>,
+    settings: AppSettings,
+    settings_tab: SettingsTab,
+    load_generation: u64,
+    scan_generation: u64,
+    full_res_loading_gen: Option<u64>,
+    last_nav_dir: i8,
+    always_on_top: bool,
+    wheel_flip_accum: f32,
+}
+
+impl Focusable for ViewRsApp {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl ViewRsApp {
+    /// 创建主视图，可选传入启动时命令行指定的图片或目录路径。
+    pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let cache = ImageCache::default();
+        let preloader = Preloader::new(cache.clone());
+        let thumbs = ThumbnailCache::default();
+        let thumb_loader = ThumbnailLoader::new(thumbs.clone(), cache.clone());
+        let last_thumb_revision = thumbs.revision();
+        let focus_handle = cx.focus_handle();
+        let rename_focus = cx.focus_handle();
+        let viewport_size = current_viewport_size(window);
+        let settings = settings::load_settings();
+        let theme = if settings.dark_theme {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+
+        let mut app = Self {
+            focus_handle,
+            files: Vec::new(),
+            current_index: 0,
+            rotation_turns: 0,
+            current_image: None,
+            load_error: None,
+            metadata: None,
+            cache,
+            preloader,
+            thumbs,
+            thumb_loader,
+            last_thumb_revision,
+            thumb_poll_generation: 0,
+            viewport: Viewport::new(),
+            theme,
+            show_info: false,
+            show_checkerboard: settings.show_checkerboard,
+            show_filmstrip: settings.show_filmstrip,
+            slideshow_active: false,
+            slideshow_generation: 0,
+            chrome_visible: !settings.toolbar_disabled(),
+            chrome_hide_timer_active: false,
+            peeking_top_bar: false,
+            frameless_fit_mode: false,
+            pre_frameless_size: None,
+            pending_frameless_resize: false,
+            nav_buttons_visible: settings.nav_buttons_hide_secs == 0,
+            nav_hide_timer_active: false,
+            transition_pending: false,
+            transition_start: None,
+            transition_dir: 0,
+            transition_prev: None,
+            last_activity: Instant::now(),
+            is_dragging: false,
+            last_mouse_pos: None,
+            viewport_size,
+            toast: None,
+            toast_seq: 0,
+            show_print_dialog: false,
+            print_settings: print::PrintSettings::default(),
+            available_printers: Vec::new(),
+            printers_loading: false,
+            print_submitting: false,
+            print_selected: BTreeSet::new(),
+            print_preview_cursor: 0,
+            print_preview_image: None,
+            print_show_picker: false,
+            anim_playing: settings.anim_auto_play,
+            anim_frame_idx: 0,
+            anim_generation: 0,
+            available_update: None,
+            update_checking: false,
+            update_downloading: false,
+            update_progress: None,
+            update_error: None,
+            show_whats_new: false,
+            show_export_dialog: false,
+            export_settings: ExportSettings::default(),
+            export_selected: BTreeSet::new(),
+            export_preview_cursor: 0,
+            export_preview_image: None,
+            export_show_picker: false,
+            export_submitting: false,
+            export_from_editor: false,
+            show_editor_dialog: false,
+            editor_base_rgba: None,
+            editor_edits: EditAdjustments::default(),
+            editor_preview: None,
+            editor_crop_drag: None,
+            editor_saving: false,
+            show_assoc_dialog: false,
+            assoc_loading: false,
+            assoc_applying: false,
+            assoc_items: Vec::new(),
+            assoc_selected: BTreeSet::new(),
+            assoc_notice: None,
+            assoc_last_refreshed: None,
+            show_trash_confirm: false,
+            show_rename_dialog: false,
+            rename_focus,
+            rename_stem: String::new(),
+            rename_ext: String::new(),
+            rename_cursor: 0,
+            rename_select_all: false,
+            rename_marked_range: None,
+            rename_error: None,
+            settings,
+            settings_tab: SettingsTab::Appearance,
+            load_generation: 0,
+            scan_generation: 0,
+            full_res_loading_gen: None,
+            last_nav_dir: 1,
+            always_on_top: false,
+            wheel_flip_accum: 0.0,
+        };
+
+        if updater::consume_just_upgraded_version().is_some() {
+            app.show_whats_new = true;
+        }
+        if let Some(path) = initial_path {
+            app.open_path(&path, window, cx);
+        }
+        app.schedule_auto_update_check(cx);
+
+        window.focus(&app.focus_handle, cx);
+        app
+    }
+
+    /// 打开指定图片或文件夹路径（错峰异步扫描，确保数万文件超大目录也能毫秒级首图秒开）。
+    ///
+    /// - 传入单张图片时：主线程零等待立即解码并显示该图片，同时在后台线程异步扫描同目录全部图片并无缝补全列表与预读。
+    /// - 传入文件夹时：后台异步扫描目录（不阻塞窗口渲染），完成后自动加载第 1 张。
+    pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.viewport_size = current_viewport_size(window);
+        self.scan_generation = self.scan_generation.wrapping_add(1);
+        let scan_gen = self.scan_generation;
+        let target_path = path.to_path_buf();
+
+        if target_path.is_file() {
+            // 1) 零等待首帧秒开：直接加载当前打开的图片，不受目录文件数量影响。
+            self.files = vec![target_path.clone()];
+            self.current_index = 0;
+            self.rotation_turns = 0;
+            self.clear_toast(cx);
+            self.mark_active();
+            self.load_current_image(true, None, cx);
+
+            // 2) 错峰后台扫描：异步枚举并自然序排序同目录全部图片，完成后无缝补全列表。
+            let scan_task = cx
+                .background_executor()
+                .spawn(async move { scanner::scan_directory(&target_path) });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = scan_task.await;
+                let _ = this.update_in(cx, |app, window, cx| {
+                    if app.scan_generation != scan_gen {
+                        return;
+                    }
+                    match result {
+                        Ok((files, index)) if !files.is_empty() => {
+                            app.files = files;
+                            app.current_index = index;
+                            app.trigger_directional_preload();
+                            if app.show_filmstrip && app.files.len() >= 2 {
+                                app.thumb_loader.schedule(&app.files, app.current_index);
+                                app.start_thumb_watcher(window, cx);
+                            }
+                            cx.notify();
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            log::warn!("后台扫描目录失败：{err}");
+                        }
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+
+        // 打开文件夹：后台异步扫描，防止超大目录卡住窗口主线程。
+        self.clear_toast(cx);
+        self.mark_active();
+        let scan_task = cx
+            .background_executor()
+            .spawn(async move { scanner::scan_directory(&target_path) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = scan_task.await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                if app.scan_generation != scan_gen {
+                    return;
+                }
+                match result {
+                    Ok((files, index)) => {
+                        app.files = files;
+                        app.current_index = index;
+                        app.rotation_turns = 0;
+                        app.load_current_image(true, None, cx);
+                        if app.show_filmstrip && app.files.len() >= 2 {
+                            app.thumb_loader.schedule(&app.files, app.current_index);
+                            app.start_thumb_watcher(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        app.show_toast(format!("扫描目录失败：{err}"), true, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn mark_active(&mut self) {
+        self.last_activity = Instant::now();
+        if !self.settings.toolbar_disabled() {
+            self.chrome_visible = true;
+        }
+    }
+
+    fn clear_toast(&mut self, cx: &mut Context<Self>) {
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        if self.toast.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn show_toast(&mut self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
+        let raw = message.into();
+        let cleaned = sanitize_toast_message(&raw);
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        let seq = self.toast_seq;
+        let duration = if is_error {
+            TOAST_ERROR_DURATION
+        } else {
+            TOAST_INFO_DURATION
+        };
+        self.toast = Some(cleaned);
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(duration).await;
+            let _ = this.update(cx, |app, cx| {
+                if app.toast_seq == seq {
+                    app.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn start_thumb_watcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files.len() <= 1 || self.thumbs.loaded_count_for(&self.files) >= self.files.len() {
+            return;
+        }
+        self.thumb_poll_generation = self.thumb_poll_generation.wrapping_add(1);
+        let generation = self.thumb_poll_generation;
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let keep_going = this.update(cx, |app, cx| {
+                    if app.thumb_poll_generation != generation {
+                        return false;
+                    }
+                    let rev = app.thumbs.revision();
+                    if rev != app.last_thumb_revision {
+                        app.last_thumb_revision = rev;
+                        cx.notify();
+                    }
+                    app.thumbs.loaded_count_for(&app.files) < app.files.len()
+                });
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn drop_decoded_textures(image: &DecodedImage, cx: &mut Context<Self>) {
+        if let Some(ref anim) = image.animation {
+            for frame in &anim.frames {
+                cx.drop_image(Arc::clone(&frame.render_image), None);
+            }
+        } else {
+            cx.drop_image(Arc::clone(&image.render_image), None);
+        }
+    }
+
+    fn flush_evicted_textures(&self, cx: &mut Context<Self>) {
+        for evicted in self.cache.drain_evicted() {
+            let kept_by_current = self
+                .current_image
+                .as_ref()
+                .is_some_and(|cur| Arc::ptr_eq(&evicted, cur));
+            let kept_by_prev = self
+                .transition_prev
+                .as_ref()
+                .is_some_and(|prev| Arc::ptr_eq(&evicted, &prev.image));
+            if !kept_by_current && !kept_by_prev {
+                Self::drop_decoded_textures(&evicted, cx);
+            }
+        }
+    }
+
+    fn drop_current_texture_if_replaced(
+        &self,
+        old: Option<Arc<DecodedImage>>,
+        keep: Option<&Arc<DecodedImage>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(prev) = old {
+            let still_shown = keep.is_some_and(|cur| Arc::ptr_eq(&prev, cur));
+            let kept_by_transition = self
+                .transition_prev
+                .as_ref()
+                .is_some_and(|t| Arc::ptr_eq(&prev, &t.image));
+            if !still_shown && !kept_by_transition {
+                Self::drop_decoded_textures(&prev, cx);
+            }
+        }
+    }
+
+    fn clear_transition_prev(&mut self, cx: &mut Context<Self>) {
+        if let Some(prev) = self.transition_prev.take() {
+            self.drop_current_texture_if_replaced(
+                Some(prev.image),
+                self.current_image.as_ref(),
+                cx,
+            );
+        }
+    }
+
+    fn capture_transition_prev(&mut self, cx: &mut Context<Self>) {
+        self.clear_transition_prev(cx);
+        if self.settings.transition_mode == TransitionMode::None {
+            return;
+        }
+        if let Some(image) = self.current_image.as_ref() {
+            let draw_w = image.orig_width as f32 * self.viewport.zoom();
+            let draw_h = image.orig_height as f32 * self.viewport.zoom();
+            self.transition_prev = Some(TransitionPrev {
+                image: Arc::clone(image),
+                draw_w,
+                draw_h,
+                pan_x: self.viewport.pan_x(),
+                pan_y: self.viewport.pan_y(),
+                frame_id_seed: self.current_index.wrapping_mul(8)
+                    + usize::from(self.rotation_turns % 4),
+            });
+        }
+    }
+
+    fn drop_preview_texture_if_unique(
+        &self,
+        old: Option<Arc<DecodedImage>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(prev) = old {
+            let is_current = self
+                .current_image
+                .as_ref()
+                .is_some_and(|cur| Arc::ptr_eq(&prev, cur));
+            if !is_current {
+                Self::drop_decoded_textures(&prev, cx);
+            }
+        }
+    }
+
+    fn apply_loaded_image(
+        &mut self,
+        path: PathBuf,
+        decoded: Arc<DecodedImage>,
+        reset_viewport: bool,
+        transition_dir: Option<i8>,
+        cx: &mut Context<Self>,
+    ) {
+        if transition_dir.is_some() {
+            self.capture_transition_prev(cx);
+        }
+        let mut meta = ImageMetadata::basic_from_path(
+            &path,
+            decoded.orig_width,
+            decoded.orig_height,
+            &decoded.format_label,
+        );
+        if self.show_info {
+            meta.load_details(&path);
+        }
+        if reset_viewport {
+            self.viewport.reset_fit(
+                decoded.orig_width as f32,
+                decoded.orig_height as f32,
+                self.viewport_size.0,
+                self.viewport_size.1,
+            );
+        }
+        if self.show_filmstrip && !self.thumbs.contains(&path) {
+            let thumb = decoder::thumbnail_from_render_image(
+                &decoded.render_image,
+                decoded.width,
+                decoded.height,
+                THUMBNAIL_MAX_EDGE,
+            );
+            self.thumbs.insert(path, thumb);
+        }
+        let old = self.current_image.replace(decoded);
+        self.load_error = None;
+        self.drop_current_texture_if_replaced(old, self.current_image.as_ref(), cx);
+        self.flush_evicted_textures(cx);
+        self.metadata = Some(meta);
+        self.anim_frame_idx = 0;
+        self.anim_playing = self.settings.anim_auto_play;
+        if self.anim_playing {
+            self.start_animation_loop(cx);
+        } else {
+            self.anim_generation = self.anim_generation.wrapping_add(1);
+        }
+        if let Some(dir) = transition_dir {
+            self.start_image_transition(dir, cx);
+        }
+        if self.frameless_fit_mode {
+            self.pending_frameless_resize = true;
+        }
+        self.trigger_directional_preload();
+    }
+
+    fn apply_load_error(&mut self, err: &decoder::DecodeError, cx: &mut Context<Self>) {
+        let old = self.current_image.take();
+        self.drop_current_texture_if_replaced(old, None, cx);
+        self.flush_evicted_textures(cx);
+        self.metadata = None;
+        self.load_error = Some(err.to_string());
+        self.anim_generation = self.anim_generation.wrapping_add(1);
+        self.anim_frame_idx = 0;
+        self.show_toast(err.to_string(), true, cx);
+    }
+
+    fn load_current_image(
+        &mut self,
+        reset_viewport: bool,
+        transition_dir: Option<i8>,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.full_res_loading_gen = None;
+        self.load_error = None;
+        let generation = self.load_generation;
+
+        let Some(path) = self.files.get(self.current_index).cloned() else {
+            let old = self.current_image.take();
+            self.drop_current_texture_if_replaced(old, None, cx);
+            self.metadata = None;
+            self.flush_evicted_textures(cx);
+            return;
+        };
+
+        // 1) 命中内存缓存：主线程零延迟即时切换（< 0.1ms）。
+        if let Some(cached) = self.cache.get_rotated(&path, 0) {
+            self.apply_loaded_image(path, cached, reset_viewport, transition_dir, cx);
+            return;
+        }
+
+        // 2) 首次开图（画布尚无图）：同步快速解码，避免首帧空白闪烁。
+        if self.current_image.is_none() {
+            match self.cache.get_or_decode(&path) {
+                Ok(decoded) => {
+                    self.apply_loaded_image(path, decoded, reset_viewport, transition_dir, cx);
+                }
+                Err(err) => self.apply_load_error(&err, cx),
+            }
+            return;
+        }
+
+        // 3) 浏览翻图未命中缓存：交由后台线程异步解码，绝不阻塞主线程与连续翻图；
+        //    同时立即调度邻近图预加载，连续快翻时过期请求自动丢弃。
+        if self.frameless_fit_mode {
+            self.pending_frameless_resize = true;
+        }
+        self.trigger_directional_preload();
+        let cache = self.cache.clone();
+        let path_for_worker = path.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { cache.get_or_decode(&path_for_worker) });
+
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                if app.load_generation != generation {
+                    app.flush_evicted_textures(cx);
+                    return;
+                }
+                match result {
+                    Ok(decoded) => {
+                        app.apply_loaded_image(path, decoded, reset_viewport, transition_dir, cx);
+                    }
+                    Err(err) => app.apply_load_error(&err, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_animation(&mut self, cx: &mut Context<Self>) {
+        self.mark_active();
+        let Some(image) = self.current_image.as_ref() else {
+            return;
+        };
+        if !image.is_animated() {
+            return;
+        }
+        self.anim_playing = !self.anim_playing;
+        if self.anim_playing {
+            self.start_animation_loop(cx);
+            self.show_toast("已继续播放动图", false, cx);
+        } else {
+            self.anim_generation = self.anim_generation.wrapping_add(1);
+            self.show_toast("已暂停动图播放", false, cx);
+        }
+        cx.notify();
+    }
+
+    fn start_animation_loop(&mut self, cx: &mut Context<Self>) {
+        self.anim_generation = self.anim_generation.wrapping_add(1);
+        let generation = self.anim_generation;
+
+        let Some(anim) = self
+            .current_image
+            .as_ref()
+            .and_then(|img| img.animation.clone())
+        else {
+            return;
+        };
+        if anim.len() < 2 || !self.anim_playing {
+            return;
+        }
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                let delay = this
+                    .update(cx, |app, _cx| {
+                        if !app.anim_playing || app.anim_generation != generation {
+                            return None;
+                        }
+                        if app.show_print_dialog {
+                            return Some(Duration::from_millis(120));
+                        }
+                        let cur_anim = app
+                            .current_image
+                            .as_ref()
+                            .and_then(|img| img.animation.as_ref())?;
+                        cur_anim.frame_at(app.anim_frame_idx).map(|f| f.delay)
+                    })
+                    .ok()
+                    .flatten();
+
+                let Some(wait) = delay else {
+                    break;
+                };
+                cx.background_executor().timer(wait).await;
+
+                let keep_going = this.update(cx, |app, cx| {
+                    if !app.anim_playing || app.anim_generation != generation {
+                        return false;
+                    }
+                    if app.show_print_dialog {
+                        return true;
+                    }
+                    let Some(cur_anim) = app
+                        .current_image
+                        .as_ref()
+                        .and_then(|img| img.animation.as_ref())
+                    else {
+                        return false;
+                    };
+                    if cur_anim.len() < 2 {
+                        return false;
+                    }
+                    app.anim_frame_idx = (app.anim_frame_idx + 1) % cur_anim.len();
+                    cx.notify();
+                    true
+                });
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn start_image_transition(&mut self, dir: i8, cx: &mut Context<Self>) {
+        if self.settings.transition_mode == TransitionMode::None {
+            self.transition_pending = false;
+            self.transition_start = None;
+            self.clear_transition_prev(cx);
+            return;
+        }
+        self.transition_pending = true;
+        self.transition_start = None;
+        self.transition_dir = dir;
+    }
+
+    fn step_image(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.mark_active();
+        if self.files.is_empty() {
+            return;
+        }
+        let len = self.files.len() as isize;
+        let next = if self.settings.loop_navigation {
+            (self.current_index as isize + delta).rem_euclid(len) as usize
+        } else {
+            let candidate = self.current_index as isize + delta;
+            if candidate < 0 {
+                self.show_toast("已是第一张", false, cx);
+                return;
+            }
+            if candidate >= len {
+                self.show_toast("已是最后一张", false, cx);
+                return;
+            }
+            candidate as usize
+        };
+        if next != self.current_index {
+            let dir = if delta >= 0 { 1 } else { -1 };
+            self.last_nav_dir = dir;
+            self.current_index = next;
+            self.rotation_turns = 0;
+            self.clear_toast(cx);
+            self.load_current_image(true, Some(dir), cx);
+            cx.notify();
+        }
+    }
+
+    fn jump_to_index(&mut self, target: usize, cx: &mut Context<Self>) {
+        self.mark_active();
+        if self.files.is_empty() {
+            return;
+        }
+        let clamped = target.min(self.files.len() - 1);
+        if clamped != self.current_index {
+            let dir = if clamped > self.current_index { 1 } else { -1 };
+            self.last_nav_dir = dir;
+            self.current_index = clamped;
+            self.rotation_turns = 0;
+            self.clear_toast(cx);
+            self.load_current_image(true, Some(dir), cx);
+            cx.notify();
+        }
+    }
+
+    /// 打开单张图片对话框（选择后自动加载同文件夹内的全部受支持图片）。
+    fn open_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_active();
+        let exts = scanner::supported_extensions();
+        let task = cx.background_executor().spawn(async move {
+            rfd::FileDialog::new()
+                .set_title("打开图片")
+                .add_filter("受支持的图片", &exts)
+                .pick_file()
+        });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = task.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.open_path(&path, window, cx);
+                if app.show_filmstrip {
+                    app.start_thumb_watcher(window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 打开文件夹对话框并加载该文件夹内全部受支持图片。
+    fn open_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_active();
+        let task = cx
+            .background_executor()
+            .spawn(async move { rfd::FileDialog::new().set_title("打开文件夹").pick_folder() });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = task.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.open_path(&path, window, cx);
+                if app.show_filmstrip {
+                    app.start_thumb_watcher(window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_slideshow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_active();
+        if self.files.len() <= 1 {
+            self.show_toast("至少需要 2 张图片才能播放幻灯片", false, cx);
+            return;
+        }
+        self.slideshow_active = !self.slideshow_active;
+        self.slideshow_generation = self.slideshow_generation.wrapping_add(1);
+        let generation = self.slideshow_generation;
+
+        if self.slideshow_active {
+            let secs = self.settings.slideshow_interval_secs;
+            self.show_toast(
+                format!("已开始幻灯片播放（每 {secs} 秒自动切换，按 F5 或 Esc 停止）"),
+                false,
+                cx,
+            );
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    let wait = this
+                        .update(cx, |app, _| app.settings.slideshow_interval())
+                        .unwrap_or(Duration::from_secs(3));
+                    cx.background_executor().timer(wait).await;
+                    let keep_going = this.update(cx, |app, cx| {
+                        if !app.slideshow_active || app.slideshow_generation != generation {
+                            return false;
+                        }
+                        if app.files.len() > 1 {
+                            if !app.settings.loop_navigation
+                                && app.current_index + 1 >= app.files.len()
+                            {
+                                app.slideshow_active = false;
+                                app.show_toast("幻灯片已播放完毕", false, cx);
+                                cx.notify();
+                                return false;
+                            }
+                            app.step_image(1, cx);
+                        }
+                        true
+                    });
+                    if !matches!(keep_going, Ok(true)) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        } else {
+            self.show_toast("已暂停幻灯片播放", false, cx);
+        }
+        cx.notify();
+    }
+
+    fn rotate_current(&mut self, direction: Rotation, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_active();
+        let Some(image) = self.current_image.as_ref().cloned() else {
+            return;
+        };
+        let Some(path) = self.files.get(self.current_index).cloned() else {
+            return;
+        };
+
+        let next_turns = match direction {
+            Rotation::Cw90 => (self.rotation_turns + 1) % 4,
+            Rotation::Ccw90 => (self.rotation_turns + 3) % 4,
+        };
+        let rotated = self
+            .cache
+            .get_or_rotate(&path, &image, next_turns, direction);
+        self.rotation_turns = next_turns;
+
+        let (orig_w, orig_h) = (rotated.orig_width as f32, rotated.orig_height as f32);
+        let stage_size = self.stage_size(window);
+        if self.frameless_fit_mode {
+            let (budget_w, budget_h) = self.pre_frameless_size.unwrap_or(stage_size);
+            let (target_w, target_h) =
+                Viewport::frameless_window_size(orig_w, orig_h, budget_w, budget_h);
+            window.resize(gpui::size(px(target_w), px(target_h)));
+            self.viewport_size = (target_w, target_h);
+            self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
+        } else {
+            self.viewport_size = stage_size;
+            self.viewport
+                .reset_fit(orig_w, orig_h, stage_size.0, stage_size.1);
+        }
+        self.full_res_loading_gen = None;
+        if let Some(meta) = self.metadata.as_mut() {
+            meta.width = rotated.orig_width;
+            meta.height = rotated.orig_height;
+        }
+        let restart_anim = rotated.is_animated() && self.anim_playing;
+        let old = self.current_image.replace(rotated);
+        self.drop_current_texture_if_replaced(old, self.current_image.as_ref(), cx);
+        self.flush_evicted_textures(cx);
+        if restart_anim {
+            self.start_animation_loop(cx);
+        }
+        self.show_toast(
+            match direction {
+                Rotation::Cw90 => "已顺时针旋转 90°",
+                Rotation::Ccw90 => "已逆时针旋转 90°",
+            },
+            false,
+            cx,
+        );
+        window.refresh();
+        cx.notify();
+    }
+
+    fn load_current_full_image(&self) -> Option<Arc<DecodedImage>> {
+        let image = self.current_image.as_ref()?;
+        if !image.is_proxy {
+            return Some(Arc::clone(image));
+        }
+        let path = self.files.get(self.current_index)?;
+        let mut full = decoder::decode_file_full(path).ok()?;
+        let turns = self.rotation_turns % 4;
+        for _ in 0..turns {
+            full = full.rotated(Rotation::Cw90);
+        }
+        Some(Arc::new(full))
+    }
+
+    fn copy_current_to_clipboard(&mut self, cx: &mut Context<Self>) {
+        self.mark_active();
+        let Some(image) = self.load_current_full_image() else {
+            return;
+        };
+        let rgba = image.to_rgba_image();
+        let bytes = rgba.as_raw();
+        let img_data = ImageData {
+            width: image.width as usize,
+            height: image.height as usize,
+            bytes: Cow::Borrowed(bytes),
+        };
+        match Clipboard::new().and_then(|mut cb| cb.set_image(img_data)) {
+            Ok(()) => self.show_toast("已复制图片到剪贴板", false, cx),
+            Err(err) => {
+                log::warn!("复制图片到剪贴板失败: {err}");
+                self.show_toast(format!("剪贴板暂不可用：{err}"), true, cx);
+            }
+        }
+    }
+
+    fn trigger_directional_preload(&self) {
+        if self.files.len() <= 1 {
+            return;
+        }
+        self.preloader
+            .schedule_around_dir(&self.files, self.current_index, self.last_nav_dir);
+    }
+
+    fn ensure_metadata_details_loaded(&mut self) {
+        if let (Some(path), Some(meta)) =
+            (self.files.get(self.current_index), self.metadata.as_mut())
+        {
+            meta.load_details(path);
+        }
+    }
+}

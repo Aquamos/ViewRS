@@ -239,7 +239,7 @@ cargo test
 ```mermaid
 flowchart LR
     Input["CLI / Drop / Dialog"] --> Scanner["scanner.rs<br/>Natural-Order Scan"]
-    Scanner --> App["app.rs<br/>GPUI View & Controller"]
+    Scanner --> App["app/<br/>GPUI View & Controller"]
     App --> Cache["cache.rs<br/>5-entry / 64 MiB LRU"]
     App --> Preloader["Preloader (2 Threads)<br/>Zero-Delay ±2 Directional"]
     App --> Thumbs["ThumbnailLoader Thread<br/>Lazy 160px SIMD Thumbnails"]

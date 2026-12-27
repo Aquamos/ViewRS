@@ -188,8 +188,9 @@ On macOS, `Ctrl` automatically maps to `Cmd`.
 | **Navigation** | `Home` / `End` | First / Last image |
 | **Zoom** | `Ctrl` + `+` / `=` (or `+` / `=`, scroll up) | Zoom in |
 | **Zoom** | `Ctrl` + `-` (or `-`, scroll down) | Zoom out |
-| **Zoom** | `Ctrl` + `0` (or `0`) | Fit window |
-| **Zoom** | `Ctrl` + `1` (or `1`) | 1:1 actual size |
+| **Zoom** | `Ctrl` + `1` (or `1`) | Fit window |
+| **Zoom** | `Ctrl` + `2` (or `2`) | 1:1 actual size |
+| **Pin** | `Ctrl` + `3` (or `3`) | Frameless fit mode (`Esc` to exit) |
 | **Zoom** | Double-click image | Toggle Fit ↔ 1:1 |
 | **Rotate** | `Ctrl` + `R` (or `R`) | Rotate 90° clockwise |
 | **Rotate** | `Ctrl` + `Shift` + `R` (or `Shift` + `R`) | Rotate 90° counter-clockwise |

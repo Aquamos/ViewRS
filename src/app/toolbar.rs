@@ -356,7 +356,7 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "fit",
                 "icons/actual-size.svg",
-                "切换视图：适应 / 1:1 / 贴图（0 / 1 / 2）",
+                "切换视图：适应 / 1:1 / 贴图（1 / 2 / 3）",
                 theme,
                 palette,
                 self.frameless_fit_mode || self.viewport.mode() == FitMode::ActualSize,
@@ -974,7 +974,7 @@ impl ViewRsApp {
                         div()
                             .id("zoom-toggle-btn")
                             .tooltip(build_tooltip(
-                                "切换视图：适应 / 1:1 / 贴图（0 / 1 / 2）",
+                                "切换视图：适应 / 1:1 / 贴图（1 / 2 / 3）",
                                 self.theme,
                             ))
                             .h(px(28.0))

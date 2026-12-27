@@ -167,8 +167,16 @@
 2. *(Optional)* Verify SHA-256 checksums using the accompanying `.sha256` files.
 3. **Install & Launch**:
    - **Windows**: Run `setup.exe` or `.msi` (strictly per-user `%LocalAppData%\Programs\ViewRS`, no admin required, prevents duplicate installs, registers shortcuts and "Open with" menu), or extract `.zip` and launch `viewrs.exe`.
-   - **macOS**: Open the `.dmg` and drag `ViewRS.app` into `Applications`. (Since builds are ad-hoc signed, right-click → **Open** on first launch if Gatekeeper prompts.)
+   - **macOS**: Open the `.dmg` and drag `ViewRS.app` into `Applications`.
    - **Linux**: Run `sudo apt install ./ViewRS-*-linux-x64.deb`.
+
+> [!TIP]
+> **First-launch note (open-source builds are currently unsigned / ad-hoc signed)**:
+> - **Windows (SmartScreen "Windows protected your PC")**: Click **More info → Run anyway**. Every release includes `.sha256` checksum files for verification.
+> - **macOS (Gatekeeper "damaged" or "unverified developer")**: Right-click `ViewRS.app` → **Open**, or run once in Terminal:
+>   ```bash
+>   xattr -cr /Applications/ViewRS.app
+>   ```
 
 ## Keyboard Shortcuts
 

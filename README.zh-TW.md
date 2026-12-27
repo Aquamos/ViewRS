@@ -106,6 +106,18 @@
 > [!NOTE]
 > 目前應用程式內介面文案為簡體中文，歡迎透過 PR 貢獻繁體中文與多語系介面。
 
+## 下載與首次啟動說明
+
+前往 [**GitHub Releases**](https://github.com/pandaJS404/ViewRS/releases) 下載對應平台安裝包（Windows `setup.exe` / `.msi` / `.zip`、macOS `.dmg` / `.tar.gz`、Linux `.deb` / `.tar.gz`）。
+
+> [!TIP]
+> **首次啟動安全提示（開源專案暫未購買商業程式碼簽章憑證）**：
+> - **Windows（SmartScreen 提示「已保護您的電腦」）**：點選 **「其他資訊」→「仍要執行」**（各版本均附 `.sha256` 校驗檔）。
+> - **macOS（提示「已損毀」或「無法驗證開發者」）**：對 `ViewRS.app` 按右鍵 → **「打開」**；若仍被攔截，請在終端機執行一次：
+>   ```bash
+>   xattr -cr /Applications/ViewRS.app
+>   ```
+
 ## 快捷鍵速查
 
 在 macOS 上 `Ctrl` 自動對應為 `Cmd`。

@@ -115,7 +115,15 @@
    - **Windows (x64)**：`ViewRS-v*-windows-x64-setup.exe` / `ViewRS-v*-windows-x64.msi` / `ViewRS-v*-windows-x64.zip`（ポータブル版）
    - **macOS (Apple Silicon / Intel)**：`ViewRS-v*-macos-arm64.dmg` / `ViewRS-v*-macos-x64.dmg`（`ViewRS.app` を Applications にドラッグ） / `.tar.gz`
    - **Linux (x64)**：`ViewRS-v*-linux-x64.deb` / `.tar.gz`
-2. インストールまたは展開して `viewrs` を起動します（macOS の初回起動時に警告が出た場合は右クリック → **開く**）。
+2. インストールまたは展開して `viewrs` を起動します。
+
+> [!TIP]
+> **初回起動時のセキュリティ警告について（オープンソースのため商用コード署名は未付与です）**：
+> - **Windows（SmartScreen「Windows によって PC が保護されました」）**：**「詳細情報」→「実行」**をクリックしてください（全リリースに `.sha256` チェックサムを同梱しています）。
+> - **macOS（Gatekeeper「壊れている」/「開発元を検証できない」）**：`ViewRS.app` を右クリック → **「開く」**。それでも起動できない場合はターミナルで一度実行してください：
+>   ```bash
+>   xattr -cr /Applications/ViewRS.app
+>   ```
 
 ## ショートカット
 

@@ -189,8 +189,16 @@
    ```
 3. **安装说明**：
    - **Windows**：双击 `setup.exe` 或 `.msi` 即可安装（固定安装到当前用户目录 `%LocalAppData%\Programs\ViewRS`，无需管理员权限，自动避免双份安装，并注册快捷方式与「打开方式」）；若下载的是 `.zip`，解压后直接运行 `viewrs.exe`。
-   - **macOS**：打开 `.dmg`，将 `ViewRS.app` 拖入 `Applications` 即可；首次打开若提示未公证，右键点击 `ViewRS.app` → **打开**。
+   - **macOS**：打开 `.dmg`，将 `ViewRS.app` 拖入 `Applications` 即可。
    - **Linux**：运行 `sudo apt install ./ViewRS-*-linux-x64.deb`（自动注册应用菜单图标与文件关联）。
+
+> [!TIP]
+> **首次启动安全提示（开源软件暂未购买商业代码签名证书）**：
+> - **Windows（SmartScreen 提示「已保护你的电脑」）**：点击 **「更多信息」→「仍要运行」**（所有发布包均附 `.sha256` 校验文件供核验）。
+> - **macOS（提示「已损坏」或「无法验证开发者」）**：右键 `ViewRS.app` → **「打开」**；若仍拦截，在终端执行一次：
+>   ```bash
+>   xattr -cr /Applications/ViewRS.app
+>   ```
 
 ### 方式二：常用启动方式
 

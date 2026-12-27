@@ -10,6 +10,7 @@ mod associations;
 mod cache;
 mod decoder;
 mod editor;
+mod i18n;
 mod metadata;
 mod print;
 mod scanner;

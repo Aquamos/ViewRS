@@ -15,12 +15,23 @@ use super::theme::{CropDragMode, ThemeMode, ThemePalette};
 use super::widgets::{editor_stepper_row, option_chip};
 use crate::decoder::Rotation;
 use crate::editor::{self, CropAspect, CropRect, EditAdjustments, ExportFormat, ExportSettings};
+use crate::i18n::Locale;
 
 impl ViewRsApp {
     pub(super) fn open_editor_dialog(&mut self, cx: &mut Context<Self>) {
         self.mark_active();
         let Some(image) = self.load_current_full_image() else {
-            self.show_toast("暂无可编辑的图片", true, cx);
+            let locale = self.locale();
+            self.show_toast(
+                locale.pick(
+                    "暂无可编辑的图片",
+                    "暫無可編輯的圖片",
+                    "No image to edit",
+                    "編集できる画像がありません",
+                ),
+                true,
+                cx,
+            );
             return;
         };
         let base_rgba = Arc::new(image.to_rgba_image());
@@ -84,6 +95,7 @@ impl ViewRsApp {
             height: edited.height() as usize,
             bytes: Cow::Borrowed(edited.as_raw()),
         };
+        let locale = self.locale();
         match Clipboard::new().and_then(|mut cb| cb.set_image(img_data)) {
             Ok(()) => {
                 self.show_editor_dialog = false;
@@ -92,11 +104,26 @@ impl ViewRsApp {
                     cx.drop_image(old, None);
                 }
                 self.editor_base_rgba = None;
-                self.show_toast("已复制图片", false, cx);
+                self.show_toast(
+                    locale.pick(
+                        "已复制图片",
+                        "已複製圖片",
+                        "Image copied",
+                        "画像をコピーしました",
+                    ),
+                    false,
+                    cx,
+                );
                 cx.notify();
             }
             Err(err) => {
-                self.show_toast(format!("剪贴板暂不可用：{err}"), true, cx);
+                let msg = match locale {
+                    Locale::ZhCn => format!("剪贴板暂不可用：{err}"),
+                    Locale::ZhTw => format!("剪貼簿暫不可用：{err}"),
+                    Locale::EnUs => format!("Clipboard unavailable: {err}"),
+                    Locale::JaJp => format!("クリップボードを利用できません：{err}"),
+                };
+                self.show_toast(msg, true, cx);
             }
         }
     }
@@ -137,10 +164,11 @@ impl ViewRsApp {
                 app.editor_saving = false;
                 match result {
                     Ok((dest, did_overwrite)) => {
+                        let locale = app.locale();
                         let name = dest
                             .file_name()
                             .and_then(|s| s.to_str())
-                            .unwrap_or("图片")
+                            .unwrap_or_else(|| locale.pick("图片", "圖片", "image", "画像"))
                             .to_owned();
                         app.show_editor_dialog = false;
                         app.editor_crop_drag = None;
@@ -156,9 +184,21 @@ impl ViewRsApp {
                             if app.show_filmstrip && app.files.len() >= 2 {
                                 app.thumb_loader.schedule(&app.files, app.current_index);
                             }
-                            app.show_toast(format!("已覆盖保存：{name}"), false, cx);
+                            let msg = match locale {
+                                Locale::ZhCn => format!("已覆盖保存：{name}"),
+                                Locale::ZhTw => format!("已覆蓋儲存：{name}"),
+                                Locale::EnUs => format!("Saved (overwritten): {name}"),
+                                Locale::JaJp => format!("上書き保存しました：{name}"),
+                            };
+                            app.show_toast(msg, false, cx);
                         } else {
-                            app.show_toast(format!("已保存：{name}"), false, cx);
+                            let msg = match locale {
+                                Locale::ZhCn => format!("已保存：{name}"),
+                                Locale::ZhTw => format!("已儲存：{name}"),
+                                Locale::EnUs => format!("Saved: {name}"),
+                                Locale::JaJp => format!("保存しました：{name}"),
+                            };
+                            app.show_toast(msg, false, cx);
                         }
                     }
                     Err(err) => {
@@ -184,6 +224,7 @@ impl ViewRsApp {
         let Some(ref preview) = self.editor_preview else {
             return div().id("editor-empty-preview");
         };
+        let locale = self.locale();
         let img_w = base.width();
         let img_h = base.height();
         let edits = self.editor_edits;
@@ -229,7 +270,7 @@ impl ViewRsApp {
             let active = edits.crop_aspect == aspect;
             aspect_row_1 = aspect_row_1.child(option_chip(
                 ("ed-asp-a", i),
-                aspect.label(),
+                aspect.label(locale),
                 active,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -247,7 +288,7 @@ impl ViewRsApp {
             let active = edits.crop_aspect == aspect;
             aspect_row_2 = aspect_row_2.child(option_chip(
                 ("ed-asp-b", i),
-                aspect.label(),
+                aspect.label(locale),
                 active,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -283,7 +324,12 @@ impl ViewRsApp {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().text_color(rgb(palette.text_muted)).child("裁剪"))
+                            .child(div().text_color(rgb(palette.text_muted)).child(locale.pick(
+                                "裁剪",
+                                "裁剪",
+                                "Crop",
+                                "切り抜き",
+                            )))
                             .child(
                                 div()
                                     .id("ed-reset-crop")
@@ -294,7 +340,12 @@ impl ViewRsApp {
                                         this.editor_edits.crop = CropRect::full();
                                         cx.notify();
                                     }))
-                                    .child("重置裁剪"),
+                                    .child(locale.pick(
+                                        "重置裁剪",
+                                        "重設裁剪",
+                                        "Reset Crop",
+                                        "切り抜きリセット",
+                                    )),
                             ),
                     )
                     .child(aspect_row_1)
@@ -305,18 +356,19 @@ impl ViewRsApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_color(rgb(palette.text_muted))
-                            .child("旋转与翻转"),
-                    )
+                    .child(div().text_color(rgb(palette.text_muted)).child(locale.pick(
+                        "旋转与翻转",
+                        "旋轉與翻轉",
+                        "Rotate & Flip",
+                        "回転と反転",
+                    )))
                     .child(
                         div()
                             .flex()
                             .gap_2()
                             .child(option_chip(
                                 "ed-flip-h",
-                                "水平翻转",
+                                locale.pick("水平翻转", "水平翻轉", "Flip H", "左右反転"),
                                 edits.flip_h,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -326,7 +378,7 @@ impl ViewRsApp {
                             ))
                             .child(option_chip(
                                 "ed-flip-v",
-                                "垂直翻转",
+                                locale.pick("垂直翻转", "垂直翻轉", "Flip V", "上下反転"),
                                 edits.flip_v,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -341,7 +393,7 @@ impl ViewRsApp {
                             .gap_2()
                             .child(option_chip(
                                 "ed-rot-ccw",
-                                "左转 90°",
+                                locale.pick("左转 90°", "左轉 90°", "Left 90°", "左 90°"),
                                 false,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -350,7 +402,7 @@ impl ViewRsApp {
                             ))
                             .child(option_chip(
                                 "ed-rot-cw",
-                                "右转 90°",
+                                locale.pick("右转 90°", "右轉 90°", "Right 90°", "右 90°"),
                                 false,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -364,10 +416,14 @@ impl ViewRsApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().text_color(rgb(palette.text_muted)).child("调整"))
+                    .child(
+                        div()
+                            .text_color(rgb(palette.text_muted))
+                            .child(locale.pick("调整", "調整", "Adjust", "調整")),
+                    )
                     .child(editor_stepper_row(
                         "ed-bri",
-                        "亮度",
+                        locale.pick("亮度", "亮度", "Brightness", "明るさ"),
                         edits.brightness,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -383,7 +439,7 @@ impl ViewRsApp {
                     ))
                     .child(editor_stepper_row(
                         "ed-con",
-                        "对比度",
+                        locale.pick("对比度", "對比度", "Contrast", "コントラスト"),
                         edits.contrast,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -398,7 +454,7 @@ impl ViewRsApp {
                     ))
                     .child(editor_stepper_row(
                         "ed-sat",
-                        "饱和度",
+                        locale.pick("饱和度", "飽和度", "Saturation", "彩度"),
                         edits.saturation,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -418,7 +474,7 @@ impl ViewRsApp {
                             .gap_2()
                             .child(option_chip(
                                 "ed-gray",
-                                "灰度",
+                                locale.pick("灰度", "灰階", "Grayscale", "グレースケール"),
                                 edits.grayscale,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -428,7 +484,7 @@ impl ViewRsApp {
                             ))
                             .child(option_chip(
                                 "ed-inv",
-                                "反色",
+                                locale.pick("反色", "反色", "Invert", "色反転"),
                                 edits.invert,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
@@ -456,7 +512,7 @@ impl ViewRsApp {
                         this.editor_edits.reset_all();
                         this.refresh_editor_preview(cx);
                     }))
-                    .child("全部重置"),
+                    .child(locale.pick("全部重置", "全部重設", "Reset All", "すべてリセット")),
             );
 
         let crop_stage = div()
@@ -604,7 +660,7 @@ impl ViewRsApp {
             .child(crop_stage)
             .child(div().text_color(rgb(palette.text_muted)).child(format!(
                 "{out_cw} × {out_ch} px · {}",
-                edits.crop_aspect.label()
+                edits.crop_aspect.label(locale)
             )));
 
         let card = div()
@@ -634,7 +690,7 @@ impl ViewRsApp {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("编辑"),
+                            .child(locale.pick("编辑", "編輯", "Edit", "編集")),
                     )
                     .child(
                         div()
@@ -686,7 +742,7 @@ impl ViewRsApp {
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.close_editor_dialog(cx)),
                                     )
-                                    .child("取消"),
+                                    .child(locale.pick("取消", "取消", "Cancel", "キャンセル")),
                             )
                             .child(
                                 div()
@@ -704,7 +760,12 @@ impl ViewRsApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.open_export_dialog(true, cx);
                                     }))
-                                    .child("转换格式…"),
+                                    .child(locale.pick(
+                                        "转换格式…",
+                                        "轉換格式…",
+                                        "Convert…",
+                                        "形式変換…",
+                                    )),
                             )
                             .child(
                                 div()
@@ -725,9 +786,9 @@ impl ViewRsApp {
                                         }),
                                     )
                                     .child(if self.editor_saving {
-                                        "保存中…"
+                                        locale.pick("保存中…", "儲存中…", "Saving…", "保存中…")
                                     } else {
-                                        "保存"
+                                        locale.pick("保存", "儲存", "Save", "保存")
                                     }),
                             )
                             .child(
@@ -747,7 +808,7 @@ impl ViewRsApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.copy_edited_to_clipboard(cx)
                                     }))
-                                    .child("复制"),
+                                    .child(locale.pick("复制", "複製", "Copy", "コピー")),
                             ),
                     ),
             );

@@ -12,6 +12,7 @@ use super::ViewRsApp;
 use super::theme::{ThemeMode, ThemePalette};
 use super::widgets::print_segment_btn;
 use crate::decoder::DecodedImage;
+use crate::i18n::Locale;
 use crate::print;
 
 impl ViewRsApp {
@@ -138,7 +139,17 @@ impl ViewRsApp {
         }
         let indices = self.selected_print_indices();
         if indices.is_empty() {
-            self.show_toast("请至少选择 1 张图片", true, cx);
+            let locale = self.locale();
+            self.show_toast(
+                locale.pick(
+                    "请至少选择 1 张图片",
+                    "請至少選擇 1 張圖片",
+                    "Select at least 1 image",
+                    "画像を1枚以上選択してください",
+                ),
+                true,
+                cx,
+            );
             return;
         }
         let jobs: Vec<(usize, PathBuf)> = indices
@@ -202,6 +213,7 @@ impl ViewRsApp {
         palette: ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let locale = self.locale();
         let settings = &self.print_settings;
         let selected_indices = self.selected_print_indices();
         let selected_count = selected_indices.len();
@@ -224,12 +236,20 @@ impl ViewRsApp {
             .get(active_preview_idx)
             .and_then(|p| p.file_name())
             .and_then(|s| s.to_str())
-            .unwrap_or("图片")
+            .unwrap_or_else(|| locale.pick("图片", "圖片", "image", "画像"))
             .to_owned();
         let dialog_title = if selected_count > 1 {
-            format!("批量打印（已选 {selected_count} / {total_files} 张）")
+            match locale {
+                Locale::ZhCn => format!("批量打印（已选 {selected_count} / {total_files} 张）"),
+                Locale::ZhTw => format!("批次列印（已選 {selected_count} / {total_files} 張）"),
+                Locale::EnUs => format!("Batch Print ({selected_count} / {total_files} selected)"),
+                Locale::JaJp => format!("一括印刷（{selected_count} / {total_files} 枚選択中）"),
+            }
         } else {
-            format!("{preview_file_name} - 打印")
+            format!(
+                "{preview_file_name} - {}",
+                locale.pick("打印", "列印", "Print", "印刷")
+            )
         };
         let primary_fg = match self.theme {
             ThemeMode::Dark => 0x131314,
@@ -258,25 +278,53 @@ impl ViewRsApp {
             .orientation
             .resolve_for_image(preview_img.width, preview_img.height);
         let orient_desc = if settings.orientation == print::PrintOrientation::Auto {
-            format!("自动·{}", resolved_orient.label())
+            format!(
+                "{}·{}",
+                locale.pick("自动", "自動", "Auto", "自動"),
+                resolved_orient.label(locale)
+            )
         } else {
-            resolved_orient.label().to_owned()
+            resolved_orient.label(locale).to_owned()
+        };
+        let copies_label = match locale {
+            Locale::ZhCn | Locale::ZhTw => format!("{} 份", settings.copies),
+            Locale::EnUs => {
+                if settings.copies == 1 {
+                    "1 copy".to_owned()
+                } else {
+                    format!("{} copies", settings.copies)
+                }
+            }
+            Locale::JaJp => format!("{} 部", settings.copies),
         };
         let preview_caption = format!(
-            "{} · {:.0} × {:.0} mm · {} · {} · {} 份",
+            "{} · {:.0} × {:.0} mm · {} · {} · {copies_label}",
             settings.paper.label(),
             mm_w,
             mm_h,
             orient_desc,
-            settings.fit.label(),
-            settings.copies
+            settings.fit.label(locale),
         );
 
         let selected_printer_label = settings.printer.clone().unwrap_or_else(|| {
             if self.printers_loading {
-                "正在读取打印机…".to_owned()
+                locale
+                    .pick(
+                        "正在读取打印机…",
+                        "正在讀取印表機…",
+                        "Detecting printers…",
+                        "プリンターを読み込み中…",
+                    )
+                    .to_owned()
             } else {
-                "系统默认打印机".to_owned()
+                locale
+                    .pick(
+                        "系统默认打印机",
+                        "系統預設印表機",
+                        "System Default Printer",
+                        "システムの既定プリンター",
+                    )
+                    .to_owned()
             }
         });
 
@@ -284,7 +332,7 @@ impl ViewRsApp {
             div()
                 .text_xs()
                 .text_color(rgb(palette.text_muted))
-                .child("打印机"),
+                .child(locale.pick("打印机", "印表機", "Printer", "プリンター")),
         );
 
         if self.available_printers.is_empty() {
@@ -361,7 +409,7 @@ impl ViewRsApp {
                     print::PrintOrientation::Portrait => "print-orient-portrait",
                     print::PrintOrientation::Landscape => "print-orient-landscape",
                 },
-                orient.label(),
+                orient.label(locale),
                 active,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -378,7 +426,7 @@ impl ViewRsApp {
                 div()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child("方向"),
+                    .child(locale.pick("方向", "方向", "Orientation", "向き")),
             )
             .child(orient_row);
 
@@ -408,7 +456,7 @@ impl ViewRsApp {
                 div()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child("纸张大小"),
+                    .child(locale.pick("纸张大小", "紙張大小", "Paper Size", "用紙サイズ")),
             )
             .child(paper_row);
 
@@ -420,7 +468,7 @@ impl ViewRsApp {
                 div()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child("缩放方式"),
+                    .child(locale.pick("缩放方式", "縮放方式", "Scaling", "スケーリング")),
             )
             .child(
                 div()
@@ -428,7 +476,7 @@ impl ViewRsApp {
                     .gap_2()
                     .child(print_segment_btn(
                         "print-fit-contain",
-                        "完整适应",
+                        print::PrintFit::Contain.label(locale),
                         settings.fit == print::PrintFit::Contain,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -438,7 +486,7 @@ impl ViewRsApp {
                     ))
                     .child(print_segment_btn(
                         "print-fit-cover",
-                        "铺满页面",
+                        print::PrintFit::Cover.label(locale),
                         settings.fit == print::PrintFit::Cover,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -457,7 +505,7 @@ impl ViewRsApp {
                     print::PrintMargin::Narrow => "print-margin-narrow",
                     print::PrintMargin::None => "print-margin-none",
                 },
-                margin.label(),
+                margin.label(locale),
                 active,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -474,7 +522,7 @@ impl ViewRsApp {
                 div()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child("页边距"),
+                    .child(locale.pick("页边距", "邊界", "Margins", "余白")),
             )
             .child(margin_row);
 
@@ -486,7 +534,7 @@ impl ViewRsApp {
                 div()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child("份数"),
+                    .child(locale.pick("份数", "份數", "Copies", "部数")),
             )
             .child(
                 div()
@@ -563,7 +611,7 @@ impl ViewRsApp {
                 .gap_2()
                 .child(print_segment_btn(
                     "print-range-current",
-                    "当前",
+                    locale.pick("当前", "目前", "Current", "現在"),
                     is_only_current,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -577,7 +625,7 @@ impl ViewRsApp {
                 ))
                 .child(print_segment_btn(
                     "print-range-all",
-                    "全部",
+                    locale.pick("全部", "全部", "All", "すべて"),
                     is_all_selected,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -590,7 +638,7 @@ impl ViewRsApp {
                 ))
                 .child(print_segment_btn(
                     "print-range-custom",
-                    "自选",
+                    locale.pick("自选", "自選", "Custom", "選択"),
                     self.print_show_picker,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -609,8 +657,13 @@ impl ViewRsApp {
                         .justify_between()
                         .text_xs()
                         .text_color(rgb(palette.text_muted))
-                        .child("打印范围")
-                        .child(format!("已选 {selected_count} / {total_files}")),
+                        .child(locale.pick("打印范围", "列印範圍", "Pages", "印刷範囲"))
+                        .child(match locale {
+                            Locale::ZhCn => format!("已选 {selected_count} / {total_files}"),
+                            Locale::ZhTw => format!("已選 {selected_count} / {total_files}"),
+                            Locale::EnUs => format!("Selected {selected_count} / {total_files}"),
+                            Locale::JaJp => format!("{selected_count} / {total_files} 選択中"),
+                        }),
                 )
                 .child(range_row);
 
@@ -632,7 +685,7 @@ impl ViewRsApp {
                     let name = path
                         .file_name()
                         .and_then(|s| s.to_str())
-                        .unwrap_or("未命名")
+                        .unwrap_or_else(|| locale.pick("未命名", "未命名", "Untitled", "無題"))
                         .to_owned();
                     picker = picker.child(
                         div()
@@ -798,11 +851,18 @@ impl ViewRsApp {
         }
 
         let submit_label = if self.print_submitting {
-            "正在打印…".to_owned()
+            locale
+                .pick("正在打印…", "正在列印…", "Printing…", "印刷中…")
+                .to_owned()
         } else if selected_count > 1 {
-            format!("打印 ({selected_count} 页)")
+            match locale {
+                Locale::ZhCn => format!("打印 ({selected_count} 页)"),
+                Locale::ZhTw => format!("列印 ({selected_count} 頁)"),
+                Locale::EnUs => format!("Print ({selected_count} pages)"),
+                Locale::JaJp => format!("印刷 ({selected_count} ページ)"),
+            }
         } else {
-            "打印".to_owned()
+            locale.pick("打印", "列印", "Print", "印刷").to_owned()
         };
 
         let dialog = div()
@@ -907,7 +967,7 @@ impl ViewRsApp {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.close_print_dialog(cx);
                                 }))
-                                .child("取消"),
+                                .child(locale.pick("取消", "取消", "Cancel", "キャンセル")),
                         ),
                 ),
             );

@@ -260,6 +260,36 @@ impl Viewport {
         self.clamp_pan(img_w, img_h, view_w, view_h);
     }
 
+    /// 按增量平移视图：`free_drag` 为 `true` 时允许任意倍率下自由拖动，
+    /// 为 `false` 时仅在图片绘制尺寸超出视口时才允许拖动（未放大时锁定居中）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn pan_by_clamped(
+        &mut self,
+        dx: f32,
+        dy: f32,
+        img_w: f32,
+        img_h: f32,
+        view_w: f32,
+        view_h: f32,
+        free_drag: bool,
+    ) {
+        if free_drag {
+            self.pan_by(dx, dy, img_w, img_h, view_w, view_h);
+            return;
+        }
+        let draw_w = img_w * self.zoom;
+        let draw_h = img_h * self.zoom;
+        if draw_w <= view_w + 0.5 && draw_h <= view_h + 0.5 {
+            self.pan_x = 0.0;
+            self.pan_y = 0.0;
+            return;
+        }
+        self.pan_x += dx;
+        self.pan_y += dy;
+        self.mode = FitMode::Manual;
+        self.clamp_pan(img_w, img_h, view_w, view_h);
+    }
+
     /// 按增量自由平移视图：允许在任意缩放倍率下拖动图片，同时保留最小抓手边距防止拖丢。
     pub fn pan_by(&mut self, dx: f32, dy: f32, img_w: f32, img_h: f32, view_w: f32, view_h: f32) {
         self.pan_x += dx;
@@ -483,5 +513,30 @@ mod tests {
         assert_eq!(vp.mode(), FitMode::FitWindow);
         assert_eq!(vp.pan_x(), 0.0);
         assert_eq!(vp.pan_y(), 0.0);
+    }
+
+    #[test]
+    fn pan_by_clamped_locks_center_when_free_drag_disabled_and_image_fits() {
+        let mut vp = Viewport::new();
+        let (img_w, img_h) = (800.0, 600.0);
+        let (view_w, view_h) = (1200.0, 800.0);
+        vp.reset_fit(img_w, img_h, view_w, view_h);
+
+        // 关闭自由拖动且图片未超出窗口：拖动不产生偏移
+        vp.pan_by_clamped(120.0, -80.0, img_w, img_h, view_w, view_h, false);
+        assert_eq!(vp.pan_x(), 0.0);
+        assert_eq!(vp.pan_y(), 0.0);
+
+        // 放大超出窗口后：关闭自由拖动依然允许在图片边界内平移
+        vp.zoom_at(2.0, 600.0, 400.0, img_w, img_h, view_w, view_h);
+        vp.pan_by_clamped(100.0, 50.0, img_w, img_h, view_w, view_h, false);
+        assert!(vp.pan_x() > 0.0);
+        assert!(vp.pan_y() > 0.0);
+
+        // 开启自由拖动：未放大时也可自由拖动
+        vp.reset_fit(img_w, img_h, view_w, view_h);
+        vp.pan_by_clamped(120.0, -80.0, img_w, img_h, view_w, view_h, true);
+        assert!((vp.pan_x() - 120.0).abs() < 1e-4);
+        assert!((vp.pan_y() + 80.0).abs() < 1e-4);
     }
 }

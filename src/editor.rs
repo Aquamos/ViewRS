@@ -12,6 +12,7 @@ use image::imageops::{self, FilterType};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 
 use crate::decoder::{self, DecodedImage};
+use crate::i18n::Locale;
 
 /// 支持导出的目标图片格式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,19 +132,19 @@ impl ResizePreset {
         Self::MaxEdge(1080),
     ];
 
-    /// 简短中文标签。
+    /// 按当前语言返回简短标签。
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::Original => "原尺寸",
+            Self::Original => locale.pick("原尺寸", "原尺寸", "Original", "元のサイズ"),
             Self::Percent(75) => "75%",
             Self::Percent(50) => "50%",
             Self::Percent(25) => "25%",
             Self::MaxEdge(3840) => "≤3840",
             Self::MaxEdge(1920) => "≤1920",
             Self::MaxEdge(1080) => "≤1080",
-            Self::Percent(_) => "比例",
-            Self::MaxEdge(_) => "限长",
+            Self::Percent(_) => locale.pick("比例", "比例", "Scale", "比率"),
+            Self::MaxEdge(_) => locale.pick("限长", "限長", "Max", "上限"),
         }
     }
 
@@ -224,11 +225,11 @@ impl CropAspect {
         Self::Portrait916,
     ];
 
-    /// 简短标签。
+    /// 按当前语言返回简短标签。
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::Free => "自由",
+            Self::Free => locale.pick("自由", "自由", "Free", "自由"),
             Self::Square => "1:1",
             Self::Landscape43 => "4:3",
             Self::Landscape169 => "16:9",

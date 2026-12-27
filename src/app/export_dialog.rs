@@ -15,12 +15,23 @@ use super::theme::{ThemeMode, ThemePalette};
 use super::widgets::option_chip;
 use crate::decoder::DecodedImage;
 use crate::editor::{self, ExportFormat, ExportSettings, ResizePreset};
+use crate::i18n::Locale;
 
 impl ViewRsApp {
     pub(super) fn open_export_dialog(&mut self, from_editor: bool, cx: &mut Context<Self>) {
         self.mark_active();
         let Some(image) = self.current_image.as_ref() else {
-            self.show_toast("暂无可转换的图片", true, cx);
+            let locale = self.locale();
+            self.show_toast(
+                locale.pick(
+                    "暂无可转换的图片",
+                    "暫無可轉換的圖片",
+                    "No image to convert",
+                    "変換できる画像がありません",
+                ),
+                true,
+                cx,
+            );
             return;
         };
         self.export_from_editor = from_editor;
@@ -127,11 +138,15 @@ impl ViewRsApp {
     }
 
     fn pick_export_output_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let task = cx.background_executor().spawn(async move {
-            rfd::FileDialog::new()
-                .set_title("选择导出目录")
-                .pick_folder()
-        });
+        let title = self.locale().pick(
+            "选择导出目录",
+            "選擇匯出資料夾",
+            "Choose Output Folder",
+            "出力先フォルダを選択",
+        );
+        let task = cx
+            .background_executor()
+            .spawn(async move { rfd::FileDialog::new().set_title(title).pick_folder() });
         cx.spawn_in(window, async move |this, cx| {
             let Some(dir) = task.await else {
                 return;
@@ -178,17 +193,33 @@ impl ViewRsApp {
             height: final_rgba.height() as usize,
             bytes: Cow::Borrowed(final_rgba.as_raw()),
         };
+        let locale = self.locale();
         match Clipboard::new().and_then(|mut cb| cb.set_image(img_data)) {
             Ok(()) => {
                 self.show_export_dialog = false;
                 self.export_from_editor = false;
                 self.export_show_picker = false;
                 self.export_preview_image = None;
-                self.show_toast("已复制图片", false, cx);
+                self.show_toast(
+                    locale.pick(
+                        "已复制图片",
+                        "已複製圖片",
+                        "Image copied",
+                        "画像をコピーしました",
+                    ),
+                    false,
+                    cx,
+                );
                 cx.notify();
             }
             Err(err) => {
-                self.show_toast(format!("剪贴板暂不可用：{err}"), true, cx);
+                let msg = match locale {
+                    Locale::ZhCn => format!("剪贴板暂不可用：{err}"),
+                    Locale::ZhTw => format!("剪貼簿暫不可用：{err}"),
+                    Locale::EnUs => format!("Clipboard unavailable: {err}"),
+                    Locale::JaJp => format!("クリップボードを利用できません：{err}"),
+                };
+                self.show_toast(msg, true, cx);
             }
         }
     }
@@ -244,20 +275,45 @@ impl ViewRsApp {
                 app.export_submitting = false;
                 match result {
                     Ok((count, last_path)) => {
+                        let locale = app.locale();
                         let name = last_path
                             .file_name()
                             .and_then(|s| s.to_str())
-                            .unwrap_or("文件");
+                            .unwrap_or_else(|| locale.pick("文件", "檔案", "file", "ファイル"));
                         let msg = if force_source_dir {
                             if count == 1 {
-                                format!("已保存到当前目录：{name}")
+                                match locale {
+                                    Locale::ZhCn => format!("已保存到当前目录：{name}"),
+                                    Locale::ZhTw => format!("已儲存至目前資料夾：{name}"),
+                                    Locale::EnUs => format!("Saved to source folder: {name}"),
+                                    Locale::JaJp => format!("元のフォルダに保存しました：{name}"),
+                                }
                             } else {
-                                format!("已保存 {count} 张图片到当前目录")
+                                match locale {
+                                    Locale::ZhCn => format!("已保存 {count} 张图片到当前目录"),
+                                    Locale::ZhTw => format!("已儲存 {count} 張圖片至目前資料夾"),
+                                    Locale::EnUs => {
+                                        format!("Saved {count} images to source folder")
+                                    }
+                                    Locale::JaJp => {
+                                        format!("{count} 枚の画像を元のフォルダに保存しました")
+                                    }
+                                }
                             }
                         } else if count == 1 {
-                            format!("已转换：{name}")
+                            match locale {
+                                Locale::ZhCn => format!("已转换：{name}"),
+                                Locale::ZhTw => format!("已轉換：{name}"),
+                                Locale::EnUs => format!("Converted: {name}"),
+                                Locale::JaJp => format!("変換しました：{name}"),
+                            }
                         } else {
-                            format!("已批量转换 {count} 张图片")
+                            match locale {
+                                Locale::ZhCn => format!("已批量转换 {count} 张图片"),
+                                Locale::ZhTw => format!("已批次轉換 {count} 張圖片"),
+                                Locale::EnUs => format!("Converted {count} images"),
+                                Locale::JaJp => format!("{count} 枚の画像を一括変換しました"),
+                            }
                         };
                         app.show_export_dialog = false;
                         app.export_from_editor = false;
@@ -282,6 +338,7 @@ impl ViewRsApp {
         palette: ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let locale = self.locale();
         let settings = &self.export_settings;
         let from_editor = self.export_from_editor;
         let selected_indices = self.selected_export_indices();
@@ -309,14 +366,23 @@ impl ViewRsApp {
             .get(active_preview_idx)
             .and_then(|p| p.file_name())
             .and_then(|s| s.to_str())
-            .unwrap_or("图片")
+            .unwrap_or_else(|| locale.pick("图片", "圖片", "image", "画像"))
             .to_owned();
         let title = if from_editor {
-            format!("转换格式 · {preview_file_name}")
+            format!(
+                "{} · {preview_file_name}",
+                locale.pick("转换格式", "轉換格式", "Convert", "形式変換")
+            )
         } else if selected_count > 1 {
-            format!("批量转换 ({selected_count} / {total_files})")
+            format!(
+                "{} ({selected_count} / {total_files})",
+                locale.pick("批量转换", "批次轉換", "Batch Convert", "一括変換")
+            )
         } else {
-            format!("转换格式 · {preview_file_name}")
+            format!(
+                "{} · {preview_file_name}",
+                locale.pick("转换格式", "轉換格式", "Convert", "形式変換")
+            )
         };
         let primary_fg = match self.theme {
             ThemeMode::Dark => 0x131314,
@@ -367,11 +433,22 @@ impl ViewRsApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_color(rgb(palette.text_muted)).child("范围"))
                     .child(
                         div()
                             .text_color(rgb(palette.text_muted))
-                            .child(format!("已选 {selected_count} / {total_files}")),
+                            .child(locale.pick("范围", "範圍", "Scope", "対象")),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(palette.text_muted))
+                            .child(match locale {
+                                Locale::ZhCn => format!("已选 {selected_count} / {total_files}"),
+                                Locale::ZhTw => format!("已選 {selected_count} / {total_files}"),
+                                Locale::EnUs => {
+                                    format!("Selected {selected_count} / {total_files}")
+                                }
+                                Locale::JaJp => format!("{selected_count} / {total_files} 選択中"),
+                            }),
                     ),
             );
             scope_section = scope_section.child(
@@ -380,7 +457,7 @@ impl ViewRsApp {
                     .gap_2()
                     .child(option_chip(
                         "exp-scope-cur",
-                        "当前",
+                        locale.pick("当前", "目前", "Current", "現在"),
                         is_only_current,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -394,7 +471,7 @@ impl ViewRsApp {
                     ))
                     .child(option_chip(
                         "exp-scope-all",
-                        "全部",
+                        locale.pick("全部", "全部", "All", "すべて"),
                         is_all_selected,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -407,7 +484,7 @@ impl ViewRsApp {
                     ))
                     .child(option_chip(
                         "exp-scope-custom",
-                        "自选",
+                        locale.pick("自选", "自選", "Custom", "選択"),
                         self.export_show_picker,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -433,7 +510,7 @@ impl ViewRsApp {
                     let name = path
                         .file_name()
                         .and_then(|s| s.to_str())
-                        .unwrap_or("未命名")
+                        .unwrap_or_else(|| locale.pick("未命名", "未命名", "Untitled", "無題"))
                         .to_owned();
                     let checked = self.export_selected.contains(&idx);
                     list = list.child(
@@ -513,7 +590,11 @@ impl ViewRsApp {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_color(rgb(palette.text_muted)).child("格式"))
+                .child(
+                    div()
+                        .text_color(rgb(palette.text_muted))
+                        .child(locale.pick("格式", "格式", "Format", "形式")),
+                )
                 .child(fmt_row_1)
                 .child(fmt_row_2),
         );
@@ -545,7 +626,12 @@ impl ViewRsApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(rgb(palette.text_muted)).child("JPEG 质量"))
+                    .child(div().text_color(rgb(palette.text_muted)).child(locale.pick(
+                        "JPEG 质量",
+                        "JPEG 品質",
+                        "JPEG Quality",
+                        "JPEG 品質",
+                    )))
                     .child(q_row),
             );
         }
@@ -555,7 +641,7 @@ impl ViewRsApp {
             let active = settings.resize == preset;
             size_row_1 = size_row_1.child(option_chip(
                 ("exp-sz-a", i),
-                preset.label(),
+                preset.label(locale),
                 active,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -569,7 +655,7 @@ impl ViewRsApp {
             let active = settings.resize == preset;
             size_row_2 = size_row_2.child(option_chip(
                 ("exp-sz-b", i),
-                preset.label(),
+                preset.label(locale),
                 active,
                 palette,
                 cx.listener(move |this, _, _, cx| {
@@ -583,7 +669,12 @@ impl ViewRsApp {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_color(rgb(palette.text_muted)).child("尺寸"))
+                .child(div().text_color(rgb(palette.text_muted)).child(locale.pick(
+                    "尺寸",
+                    "尺寸",
+                    "Size",
+                    "サイズ",
+                )))
                 .child(size_row_1)
                 .child(size_row_2),
         );
@@ -593,7 +684,14 @@ impl ViewRsApp {
             .as_ref()
             .and_then(|p| p.file_name())
             .and_then(|s| s.to_str())
-            .map_or_else(|| "原图目录".to_owned(), str::to_owned);
+            .map_or_else(
+                || {
+                    locale
+                        .pick("原图目录", "原圖資料夾", "Source Folder", "元のフォルダ")
+                        .to_owned()
+                },
+                str::to_owned,
+            );
         left = left.child(
             div()
                 .flex()
@@ -604,7 +702,12 @@ impl ViewRsApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().text_color(rgb(palette.text_muted)).child("保存到"))
+                        .child(div().text_color(rgb(palette.text_muted)).child(locale.pick(
+                            "保存到",
+                            "儲存至",
+                            "Save To",
+                            "保存先",
+                        )))
                         .child(
                             div()
                                 .text_color(rgb(palette.text_muted))
@@ -618,7 +721,7 @@ impl ViewRsApp {
                         .gap_2()
                         .child(option_chip(
                             "exp-dir-src",
-                            "同目录",
+                            locale.pick("同目录", "同資料夾", "Same Folder", "同じフォルダ"),
                             settings.output_dir.is_none(),
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -628,7 +731,7 @@ impl ViewRsApp {
                         ))
                         .child(option_chip(
                             "exp-dir-pick",
-                            "选择目录…",
+                            locale.pick("选择目录…", "選擇資料夾…", "Choose…", "フォルダ選択…"),
                             settings.output_dir.is_some(),
                             palette,
                             cx.listener(|this, _, w, cx| {
@@ -715,9 +818,9 @@ impl ViewRsApp {
             .child(div().text_color(rgb(palette.text_muted)).child(caption));
 
         let submit_label = if self.export_submitting {
-            "转换中…"
+            locale.pick("转换中…", "轉換中…", "Converting…", "変換中…")
         } else {
-            "转换"
+            locale.pick("转换", "轉換", "Convert", "変換")
         };
 
         let card = div()
@@ -800,7 +903,7 @@ impl ViewRsApp {
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.close_export_dialog(cx)),
                                     )
-                                    .child("取消"),
+                                    .child(locale.pick("取消", "取消", "Cancel", "キャンセル")),
                             )
                             .child(
                                 div()
@@ -818,7 +921,7 @@ impl ViewRsApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.copy_export_preview_to_clipboard(cx)
                                     }))
-                                    .child("复制"),
+                                    .child(locale.pick("复制", "複製", "Copy", "コピー")),
                             )
                             .child(
                                 div()
@@ -837,9 +940,9 @@ impl ViewRsApp {
                                         this.submit_export_job(true, cx)
                                     }))
                                     .child(if self.export_submitting {
-                                        "保存中…"
+                                        locale.pick("保存中…", "儲存中…", "Saving…", "保存中…")
                                     } else {
-                                        "保存"
+                                        locale.pick("保存", "儲存", "Save", "保存")
                                     }),
                             )
                             .child(
@@ -860,7 +963,20 @@ impl ViewRsApp {
                                         this.submit_export_job(false, cx)
                                     }))
                                     .child(if selected_count > 1 && !self.export_submitting {
-                                        format!("{submit_label} ({selected_count} 张)")
+                                        match locale {
+                                            Locale::ZhCn => {
+                                                format!("{submit_label} ({selected_count} 张)")
+                                            }
+                                            Locale::ZhTw => {
+                                                format!("{submit_label} ({selected_count} 張)")
+                                            }
+                                            Locale::EnUs => {
+                                                format!("{submit_label} ({selected_count})")
+                                            }
+                                            Locale::JaJp => {
+                                                format!("{submit_label} ({selected_count} 枚)")
+                                            }
+                                        }
                                     } else {
                                         submit_label.to_owned()
                                     }),

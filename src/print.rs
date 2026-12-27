@@ -13,6 +13,7 @@ use image::{Rgba, RgbaImage, imageops};
 use thiserror::Error;
 
 use crate::decoder::DecodedImage;
+use crate::i18n::Locale;
 
 static TEMP_PRINT_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -106,13 +107,13 @@ impl PrintOrientation {
         }
     }
 
-    /// 返回简洁中文标签。
+    /// 按当前语言返回简洁标签。
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::Auto => "自动",
-            Self::Portrait => "纵向",
-            Self::Landscape => "横向",
+            Self::Auto => locale.pick("自动", "自動", "Auto", "自動"),
+            Self::Portrait => locale.pick("纵向", "直向", "Portrait", "縦"),
+            Self::Landscape => locale.pick("横向", "橫向", "Landscape", "横"),
         }
     }
 }
@@ -128,12 +129,12 @@ pub enum PrintFit {
 }
 
 impl PrintFit {
-    /// 返回简洁中文标签。
+    /// 按当前语言返回简洁标签。
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::Contain => "完整适应",
-            Self::Cover => "铺满页面",
+            Self::Contain => locale.pick("完整适应", "完整適應", "Fit Page", "全体収める"),
+            Self::Cover => locale.pick("铺满页面", "填滿頁面", "Fill Page", "ページに満たす"),
         }
     }
 }
@@ -154,13 +155,13 @@ impl PrintMargin {
     /// 返回全部可选页边距预设。
     pub const ALL: [Self; 3] = [Self::Normal, Self::Narrow, Self::None];
 
-    /// 返回简洁中文标签。
+    /// 按当前语言返回简洁标签。
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::Normal => "正常",
-            Self::Narrow => "窄",
-            Self::None => "无",
+            Self::Normal => locale.pick("正常", "標準", "Normal", "標準"),
+            Self::Narrow => locale.pick("窄", "窄", "Narrow", "狭い"),
+            Self::None => locale.pick("无", "無", "None", "なし"),
         }
     }
 

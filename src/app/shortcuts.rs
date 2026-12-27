@@ -1,6 +1,6 @@
-//! ViewRS 快捷键与鼠标手势集中定义表（单一事实来源，防文案与行为漂移）。
-//!
-//! 同时预置简体中文与英文标签，后续接入全应用 `i18n` 时无需改动表结构。
+//! ViewRS 快捷键与鼠标手势集中定义表（单一事实来源，4 语言内置，防文案与行为漂移）。
+
+use crate::i18n::Locale;
 
 /// 单个键帽或分隔符定义。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,16 +9,18 @@ pub(super) enum KeyToken {
     Delete,
     /// 组合键文本（如 `"{SEC}+O"`、`"{SEC}+{SHIFT}+O"`）。
     Combo(&'static str),
-    /// 固定按键或手势文本（如 `"←"`、`"F5"`、`"双击画布"`）。
+    /// 固定按键文本（如 `"←"`、`"F5"`、`"Space"`）。
     Literal(&'static str),
+    /// 本地化手势/按键文本（zh-CN, zh-TW, en-US, ja-JP）。
+    Localized(&'static str, &'static str, &'static str, &'static str),
     /// 同操作备选按键之间的 `/` 分隔符。
     Slash,
 }
 
 impl KeyToken {
-    /// 解析为当前平台的展示文本；`Slash` 返回 `None` 交由渲染层显示弱化分隔符。
+    /// 解析为当前平台与当前语言的展示文本；`Slash` 返回 `None` 交由渲染层显示弱化分隔符。
     #[must_use]
-    pub(super) fn resolve(self) -> Option<String> {
+    pub(super) fn resolve(self, locale: Locale) -> Option<String> {
         let sec = if cfg!(target_os = "macos") {
             "⌘"
         } else {
@@ -40,15 +42,18 @@ impl KeyToken {
             "Del"
         };
 
+        let replace_mods = |tpl: &str| {
+            tpl.replace("{SEC}", sec)
+                .replace("{SHIFT}", shift)
+                .replace("{ALT}", alt)
+                .replace("{DEL}", del)
+        };
+
         match self {
             Self::Delete => Some(del.to_owned()),
-            Self::Combo(tpl) => Some(
-                tpl.replace("{SEC}", sec)
-                    .replace("{SHIFT}", shift)
-                    .replace("{ALT}", alt)
-                    .replace("{DEL}", del),
-            ),
+            Self::Combo(tpl) => Some(replace_mods(tpl)),
             Self::Literal(s) => Some((*s).to_owned()),
+            Self::Localized(cn, tw, en, ja) => Some(replace_mods(locale.pick(cn, tw, en, ja))),
             Self::Slash => None,
         }
     }
@@ -57,19 +62,35 @@ impl KeyToken {
 /// 单条快捷键或鼠标手势条目。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ShortcutEntry {
-    pub(super) label_zh: &'static str,
-    #[allow(dead_code)]
+    pub(super) label_cn: &'static str,
+    pub(super) label_tw: &'static str,
     pub(super) label_en: &'static str,
+    pub(super) label_ja: &'static str,
     pub(super) tokens: &'static [KeyToken],
+}
+
+impl ShortcutEntry {
+    #[must_use]
+    pub(super) const fn label(self, locale: Locale) -> &'static str {
+        locale.pick(self.label_cn, self.label_tw, self.label_en, self.label_ja)
+    }
 }
 
 /// 快捷键分组。
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ShortcutGroup {
-    pub(super) title_zh: &'static str,
-    #[allow(dead_code)]
+    pub(super) title_cn: &'static str,
+    pub(super) title_tw: &'static str,
     pub(super) title_en: &'static str,
+    pub(super) title_ja: &'static str,
     pub(super) entries: &'static [ShortcutEntry],
+}
+
+impl ShortcutGroup {
+    #[must_use]
+    pub(super) const fn title(self, locale: Locale) -> &'static str {
+        locale.pick(self.title_cn, self.title_tw, self.title_en, self.title_ja)
+    }
 }
 
 /// 键帽推荐等宽字体（对齐各平台原生等宽族）。
@@ -81,186 +102,275 @@ pub(super) const KEYCAP_MONO_FONT: &str = if cfg!(target_os = "macos") {
     "monospace"
 };
 
-use KeyToken::{Combo, Delete, Literal, Slash};
+use KeyToken::{Combo, Delete, Literal, Localized, Slash};
 
 /// 全应用快捷键与鼠标操作静态总表（与 `src/actions.rs` 保持同步）。
 pub(super) const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
     ShortcutGroup {
-        title_zh: "浏览导航",
+        title_cn: "浏览导航",
+        title_tw: "瀏覽導覽",
         title_en: "Navigation",
+        title_ja: "ナビゲーション",
         entries: &[
             ShortcutEntry {
-                label_zh: "上一张",
+                label_cn: "上一张",
+                label_tw: "上一張",
                 label_en: "Previous Image",
+                label_ja: "前の画像",
                 tokens: &[Literal("←"), Slash, Literal("A"), Slash, Literal("PgUp")],
             },
             ShortcutEntry {
-                label_zh: "下一张",
+                label_cn: "下一张",
+                label_tw: "下一張",
                 label_en: "Next Image",
+                label_ja: "次の画像",
                 tokens: &[Literal("→"), Slash, Literal("D"), Slash, Literal("PgDn")],
             },
             ShortcutEntry {
-                label_zh: "第一张 / 最后一张",
+                label_cn: "第一张 / 最后一张",
+                label_tw: "第一張 / 最後一張",
                 label_en: "First / Last Image",
+                label_ja: "最初 / 最後の画像",
                 tokens: &[Literal("Home"), Slash, Literal("End")],
             },
             ShortcutEntry {
-                label_zh: "幻灯片",
+                label_cn: "幻灯片",
+                label_tw: "投影片",
                 label_en: "Slideshow",
+                label_ja: "スライドショー",
                 tokens: &[Literal("F5")],
             },
             ShortcutEntry {
-                label_zh: "播放 / 暂停动图",
+                label_cn: "播放 / 暂停动图",
+                label_tw: "播放 / 暫停動圖",
                 label_en: "Play / Pause Animation",
+                label_ja: "アニメーション再生 / 一時停止",
                 tokens: &[Literal("Space")],
             },
         ],
     },
     ShortcutGroup {
-        title_zh: "缩放与旋转",
+        title_cn: "缩放与旋转",
+        title_tw: "縮放與旋轉",
         title_en: "Zoom & Rotate",
+        title_ja: "ズームと回転",
         entries: &[
             ShortcutEntry {
-                label_zh: "适应窗口",
+                label_cn: "适应窗口",
+                label_tw: "適應視窗",
                 label_en: "Fit to Window",
+                label_ja: "ウィンドウに合わせる",
                 tokens: &[Literal("1"), Slash, Combo("{SEC}+1")],
             },
             ShortcutEntry {
-                label_zh: "1:1 实际尺寸",
+                label_cn: "1:1 实际尺寸",
+                label_tw: "1:1 實際尺寸",
                 label_en: "Actual Size (1:1)",
+                label_ja: "実寸表示 (1:1)",
                 tokens: &[Literal("2"), Slash, Combo("{SEC}+2")],
             },
             ShortcutEntry {
-                label_zh: "无边框贴图",
+                label_cn: "无边框贴图",
+                label_tw: "無邊框貼圖",
                 label_en: "Frameless Fit",
+                label_ja: "フレームレス表示",
                 tokens: &[Literal("3"), Slash, Combo("{SEC}+3")],
             },
             ShortcutEntry {
-                label_zh: "放大 / 缩小",
+                label_cn: "放大 / 缩小",
+                label_tw: "放大 / 縮小",
                 label_en: "Zoom In / Out",
+                label_ja: "拡大 / 縮小",
                 tokens: &[Literal("+"), Slash, Literal("-")],
             },
             ShortcutEntry {
-                label_zh: "顺时针 / 逆时针旋转",
+                label_cn: "顺时针 / 逆时针旋转",
+                label_tw: "順時針 / 逆時針旋轉",
                 label_en: "Rotate CW / CCW",
+                label_ja: "右回転 / 左回転",
                 tokens: &[Literal("R"), Slash, Combo("{SHIFT}+R")],
             },
             ShortcutEntry {
-                label_zh: "全屏",
+                label_cn: "全屏",
+                label_tw: "全螢幕",
                 label_en: "Fullscreen",
+                label_ja: "フルスクリーン",
                 tokens: &[Literal("F"), Slash, Literal("F11")],
             },
         ],
     },
     ShortcutGroup {
-        title_zh: "文件与信息",
+        title_cn: "文件与信息",
+        title_tw: "檔案與資訊",
         title_en: "File & Info",
+        title_ja: "ファイルと情報",
         entries: &[
             ShortcutEntry {
-                label_zh: "打开图片",
+                label_cn: "打开图片",
+                label_tw: "開啟圖片",
                 label_en: "Open Image",
+                label_ja: "画像を開く",
                 tokens: &[Combo("{SEC}+O")],
             },
             ShortcutEntry {
-                label_zh: "打开文件夹",
+                label_cn: "打开文件夹",
+                label_tw: "開啟資料夾",
                 label_en: "Open Folder",
+                label_ja: "フォルダを開く",
                 tokens: &[Combo("{SEC}+{SHIFT}+O")],
             },
             ShortcutEntry {
-                label_zh: "复制图片",
+                label_cn: "复制图片",
+                label_tw: "複製圖片",
                 label_en: "Copy Image",
+                label_ja: "画像をコピー",
                 tokens: &[Combo("{SEC}+C")],
             },
             ShortcutEntry {
-                label_zh: "编辑",
-                label_en: "Edit & Crop",
+                label_cn: "编辑",
+                label_tw: "編輯",
+                label_en: "Edit",
+                label_ja: "編集",
                 tokens: &[Combo("{SEC}+E")],
             },
             ShortcutEntry {
-                label_zh: "转换格式",
-                label_en: "Convert & Export",
+                label_cn: "转换格式",
+                label_tw: "轉換格式",
+                label_en: "Convert Format",
+                label_ja: "形式変換",
                 tokens: &[Combo("{SEC}+S")],
             },
             ShortcutEntry {
-                label_zh: "打印",
+                label_cn: "打印",
+                label_tw: "列印",
                 label_en: "Print",
+                label_ja: "印刷",
                 tokens: &[Combo("{SEC}+P")],
             },
             ShortcutEntry {
-                label_zh: "重命名",
+                label_cn: "重命名",
+                label_tw: "重新命名",
                 label_en: "Rename",
+                label_ja: "名前を変更",
                 tokens: &[Literal("F2")],
             },
             ShortcutEntry {
-                label_zh: "删除",
-                label_en: "Move to Trash",
+                label_cn: "删除",
+                label_tw: "刪除",
+                label_en: "Delete",
+                label_ja: "ゴミ箱へ移動",
                 tokens: &[Delete],
             },
             ShortcutEntry {
-                label_zh: "信息",
+                label_cn: "信息",
+                label_tw: "資訊",
                 label_en: "Image Info",
+                label_ja: "画像情報",
                 tokens: &[Literal("I"), Slash, Combo("{ALT}+Enter")],
             },
             ShortcutEntry {
-                label_zh: "缩略图",
+                label_cn: "缩略图",
+                label_tw: "縮圖",
                 label_en: "Filmstrip",
+                label_ja: "サムネイル",
                 tokens: &[Literal("G")],
             },
             ShortcutEntry {
-                label_zh: "透明底纹",
+                label_cn: "透明底纹",
+                label_tw: "透明底紋",
                 label_en: "Checkerboard",
+                label_ja: "透明グリッド",
                 tokens: &[Literal("T")],
             },
             ShortcutEntry {
-                label_zh: "深 / 浅主题",
-                label_en: "Toggle Theme",
+                label_cn: "深 / 浅主题",
+                label_tw: "深 / 淺主題",
+                label_en: "Dark / Light Theme",
+                label_ja: "ダーク / ライト",
                 tokens: &[Literal("L")],
             },
             ShortcutEntry {
-                label_zh: "窗口置顶",
+                label_cn: "窗口置顶",
+                label_tw: "視窗置頂",
                 label_en: "Always on Top",
+                label_ja: "最前面に表示",
                 tokens: &[Combo("{SEC}+T")],
             },
             ShortcutEntry {
-                label_zh: "设置",
+                label_cn: "设置",
+                label_tw: "設定",
                 label_en: "Settings",
+                label_ja: "設定",
                 tokens: &[Combo("{SEC}+,")],
             },
             ShortcutEntry {
-                label_zh: "关闭 / 退出",
+                label_cn: "关闭 / 退出",
+                label_tw: "關閉 / 退出",
                 label_en: "Close / Exit",
+                label_ja: "閉じる / 終了",
                 tokens: &[Literal("Esc")],
             },
         ],
     },
     ShortcutGroup {
-        title_zh: "鼠标操作",
+        title_cn: "鼠标操作",
+        title_tw: "滑鼠操作",
         title_en: "Mouse & Trackpad",
+        title_ja: "マウス・トラックパッド",
         entries: &[
             ShortcutEntry {
-                label_zh: "切换适应 / 1:1",
+                label_cn: "切换适应 / 1:1",
+                label_tw: "切換適應 / 1:1",
                 label_en: "Toggle Fit / 1:1",
-                tokens: &[Literal("双击画布")],
+                label_ja: "フィット / 1:1 切替",
+                tokens: &[Localized(
+                    "双击画布",
+                    "雙擊畫布",
+                    "Double-click",
+                    "ダブルクリック",
+                )],
             },
             ShortcutEntry {
-                label_zh: "缩放 / 切图（可配置）",
+                label_cn: "缩放 / 切图",
+                label_tw: "縮放 / 切圖",
                 label_en: "Zoom / Navigate",
-                tokens: &[Literal("滚轮"), Slash, Combo("{SEC}+滚轮")],
+                label_ja: "ズーム / 画像切替",
+                tokens: &[
+                    Localized("滚轮", "滾輪", "Wheel", "ホイール"),
+                    Slash,
+                    Localized("{SEC}+滚轮", "{SEC}+滾輪", "{SEC}+Wheel", "{SEC}+ホイール"),
+                ],
             },
             ShortcutEntry {
-                label_zh: "平移图片",
+                label_cn: "平移图片",
+                label_tw: "平移圖片",
                 label_en: "Pan Image",
-                tokens: &[Literal("左键拖拽")],
+                label_ja: "画像を移動",
+                tokens: &[Localized("左键拖拽", "左鍵拖曳", "Left Drag", "左ドラッグ")],
             },
             ShortcutEntry {
-                label_zh: "平滑缩放",
+                label_cn: "平滑缩放",
+                label_tw: "平滑縮放",
                 label_en: "Pinch to Zoom",
-                tokens: &[Literal("触控板双指捏合")],
+                label_ja: "ピンチズーム",
+                tokens: &[Localized(
+                    "触控板捏合",
+                    "觸控板捏合",
+                    "Trackpad Pinch",
+                    "ピンチ操作",
+                )],
             },
             ShortcutEntry {
-                label_zh: "快速重命名",
+                label_cn: "快速重命名",
+                label_tw: "快速重新命名",
                 label_en: "Quick Rename",
-                tokens: &[Literal("双击顶栏文件名")],
+                label_ja: "名前を素早く変更",
+                tokens: &[Localized(
+                    "双击顶栏文件名",
+                    "雙擊頂欄檔名",
+                    "Double-click Filename",
+                    "ファイル名をダブルクリック",
+                )],
             },
         ],
     },
@@ -273,20 +383,21 @@ mod tests {
     #[test]
     fn shortcut_groups_are_complete_and_resolve_cleanly() {
         assert_eq!(SHORTCUT_GROUPS.len(), 4);
+        let locales = [Locale::ZhCn, Locale::ZhTw, Locale::EnUs, Locale::JaJp];
         for group in SHORTCUT_GROUPS {
-            assert!(!group.title_zh.is_empty());
-            assert!(!group.title_en.is_empty());
-            assert!(!group.entries.is_empty());
-            for entry in group.entries {
-                assert!(!entry.label_zh.is_empty());
-                assert!(!entry.label_en.is_empty());
-                assert!(entry.tokens.iter().any(|t| t.resolve().is_some()));
-                for token in entry.tokens {
-                    if let Some(text) = token.resolve() {
-                        assert!(!text.contains("{SEC}"));
-                        assert!(!text.contains("{SHIFT}"));
-                        assert!(!text.contains("{ALT}"));
-                        assert!(!text.contains("{DEL}"));
+            for loc in locales {
+                assert!(!group.title(loc).is_empty());
+                assert!(!group.entries.is_empty());
+                for entry in group.entries {
+                    assert!(!entry.label(loc).is_empty());
+                    assert!(entry.tokens.iter().any(|t| t.resolve(loc).is_some()));
+                    for token in entry.tokens {
+                        if let Some(text) = token.resolve(loc) {
+                            assert!(!text.contains("{SEC}"));
+                            assert!(!text.contains("{SHIFT}"));
+                            assert!(!text.contains("{ALT}"));
+                            assert!(!text.contains("{DEL}"));
+                        }
                     }
                 }
             }

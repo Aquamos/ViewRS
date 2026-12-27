@@ -3,6 +3,7 @@
 //! 采用干净克制的极简双主题设计语言，按功能域拆分为主题常量、通用小组件、
 //! 工具栏/浮层、视口与键鼠输入、文件弹窗、设置中心、图片编辑、批量导出与打印等子模块。
 
+mod context_menu;
 mod editor_dialog;
 mod export_dialog;
 mod file_dialogs;
@@ -37,6 +38,7 @@ use crate::associations::ExtensionStatus;
 use crate::cache::{ImageCache, Preloader, THUMBNAIL_MAX_EDGE, ThumbnailCache, ThumbnailLoader};
 use crate::decoder::{self, DecodedImage, Rotation};
 use crate::editor::{EditAdjustments, ExportSettings};
+use crate::i18n::Locale;
 use crate::metadata::ImageMetadata;
 use crate::print;
 use crate::scanner;
@@ -154,6 +156,7 @@ pub struct ViewRsApp {
     last_nav_step_at: Option<Instant>,
     always_on_top: bool,
     wheel_flip_accum: f32,
+    context_menu_pos: Option<Point<Pixels>>,
 }
 
 impl Focusable for ViewRsApp {
@@ -163,6 +166,12 @@ impl Focusable for ViewRsApp {
 }
 
 impl ViewRsApp {
+    /// 返回当前生效的界面语言。
+    #[must_use]
+    pub(super) fn locale(&self) -> Locale {
+        Locale::resolve(self.settings.language)
+    }
+
     /// 创建主视图，可选传入启动时命令行指定的图片或目录路径。
     pub fn new(initial_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cache = ImageCache::default();
@@ -298,6 +307,7 @@ impl ViewRsApp {
             last_nav_step_at: None,
             always_on_top: false,
             wheel_flip_accum: 0.0,
+            context_menu_pos: None,
         };
 
         if updater::consume_just_upgraded_version().is_some() {
@@ -397,7 +407,13 @@ impl ViewRsApp {
                         cx.notify();
                     }
                     Err(err) => {
-                        app.show_toast(format!("扫描目录失败：{err}"), true, cx);
+                        let msg = match app.locale() {
+                            Locale::ZhCn => format!("扫描目录失败：{err}"),
+                            Locale::ZhTw => format!("掃描資料夾失敗：{err}"),
+                            Locale::EnUs => format!("Failed to scan folder: {err}"),
+                            Locale::JaJp => format!("フォルダのスキャンに失敗：{err}"),
+                        };
+                        app.show_toast(msg, true, cx);
                     }
                 }
             });
@@ -786,12 +802,21 @@ impl ViewRsApp {
             return;
         }
         self.anim_playing = !self.anim_playing;
+        let locale = self.locale();
         if self.anim_playing {
             self.start_animation_loop(cx);
-            self.show_toast("继续播放", false, cx);
+            self.show_toast(
+                locale.pick("继续播放", "繼續播放", "Resumed", "再生を再開しました"),
+                false,
+                cx,
+            );
         } else {
             self.anim_generation = self.anim_generation.wrapping_add(1);
-            self.show_toast("已暂停", false, cx);
+            self.show_toast(
+                locale.pick("已暂停", "已暫停", "Paused", "一時停止しました"),
+                false,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -887,11 +912,26 @@ impl ViewRsApp {
         } else {
             let candidate = self.current_index as isize + delta;
             if candidate < 0 {
-                self.show_toast("已是第一张", false, cx);
+                let locale = self.locale();
+                self.show_toast(
+                    locale.pick("已是第一张", "已是第一張", "First image", "最初の画像です"),
+                    false,
+                    cx,
+                );
                 return;
             }
             if candidate >= len {
-                self.show_toast("已是最后一张", false, cx);
+                let locale = self.locale();
+                self.show_toast(
+                    locale.pick(
+                        "已是最后一张",
+                        "已是最後一張",
+                        "Last image",
+                        "最後の画像です",
+                    ),
+                    false,
+                    cx,
+                );
                 return;
             }
             candidate as usize
@@ -901,6 +941,7 @@ impl ViewRsApp {
             self.last_nav_dir = dir;
             self.current_index = next;
             self.rotation_turns = 0;
+            self.context_menu_pos = None;
             self.clear_toast(cx);
             self.load_current_image(true, Some(dir), cx);
             cx.notify();
@@ -918,6 +959,7 @@ impl ViewRsApp {
             self.last_nav_dir = dir;
             self.current_index = clamped;
             self.rotation_turns = 0;
+            self.context_menu_pos = None;
             self.clear_toast(cx);
             self.load_current_image(true, Some(dir), cx);
             cx.notify();
@@ -927,11 +969,19 @@ impl ViewRsApp {
     /// 打开单张图片对话框（选择后自动加载同文件夹内的全部受支持图片）。
     fn open_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_active();
+        let locale = self.locale();
+        let title = locale.pick("打开图片", "開啟圖片", "Open Image", "画像を開く");
+        let filter = locale.pick(
+            "受支持的图片",
+            "支援的圖片",
+            "Supported Images",
+            "対応する画像",
+        );
         let exts = scanner::supported_extensions();
         let task = cx.background_executor().spawn(async move {
             rfd::FileDialog::new()
-                .set_title("打开图片")
-                .add_filter("受支持的图片", &exts)
+                .set_title(title)
+                .add_filter(filter, &exts)
                 .pick_file()
         });
 
@@ -953,9 +1003,12 @@ impl ViewRsApp {
     /// 打开文件夹对话框并加载该文件夹内全部受支持图片。
     fn open_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_active();
+        let title = self
+            .locale()
+            .pick("打开文件夹", "開啟資料夾", "Open Folder", "フォルダを開く");
         let task = cx
             .background_executor()
-            .spawn(async move { rfd::FileDialog::new().set_title("打开文件夹").pick_folder() });
+            .spawn(async move { rfd::FileDialog::new().set_title(title).pick_folder() });
 
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = task.await else {
@@ -974,8 +1027,18 @@ impl ViewRsApp {
 
     fn toggle_slideshow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.last_activity = Instant::now();
+        let locale = self.locale();
         if self.files.len() <= 1 {
-            self.show_toast("至少需要 2 张图片才能播放幻灯片", false, cx);
+            self.show_toast(
+                locale.pick(
+                    "至少需要 2 张图片才能播放幻灯片",
+                    "至少需要 2 張圖片才能播放投影片",
+                    "Need at least 2 images for slideshow",
+                    "スライドショーには2枚以上の画像が必要です",
+                ),
+                false,
+                cx,
+            );
             return;
         }
         self.slideshow_active = !self.slideshow_active;
@@ -984,11 +1047,13 @@ impl ViewRsApp {
 
         if self.slideshow_active {
             let secs = self.settings.slideshow_interval_secs;
-            self.show_toast_with_duration(
-                format!("幻灯片已开始 · 每 {secs} 秒切换"),
-                Duration::from_millis(900),
-                cx,
-            );
+            let start_msg = match locale {
+                Locale::ZhCn => format!("幻灯片已开始 · 每 {secs} 秒切换"),
+                Locale::ZhTw => format!("投影片已開始 · 每 {secs} 秒切換"),
+                Locale::EnUs => format!("Slideshow started · Every {secs}s"),
+                Locale::JaJp => format!("スライドショー開始 · {secs}秒ごと"),
+            };
+            self.show_toast_with_duration(start_msg, Duration::from_millis(900), cx);
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     let wait = this
@@ -1004,7 +1069,17 @@ impl ViewRsApp {
                                 && app.current_index + 1 >= app.files.len()
                             {
                                 app.slideshow_active = false;
-                                app.show_toast("幻灯片播放完毕", false, cx);
+                                let loc = app.locale();
+                                app.show_toast(
+                                    loc.pick(
+                                        "幻灯片播放完毕",
+                                        "投影片播放完畢",
+                                        "Slideshow finished",
+                                        "スライドショーが終了しました",
+                                    ),
+                                    false,
+                                    cx,
+                                );
                                 cx.notify();
                                 return false;
                             }
@@ -1019,7 +1094,16 @@ impl ViewRsApp {
             })
             .detach();
         } else {
-            self.show_toast_with_duration("已停止幻灯片", Duration::from_millis(650), cx);
+            self.show_toast_with_duration(
+                locale.pick(
+                    "已停止幻灯片",
+                    "已停止投影片",
+                    "Slideshow stopped",
+                    "スライドショーを停止しました",
+                ),
+                Duration::from_millis(650),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -1072,10 +1156,21 @@ impl ViewRsApp {
         if restart_anim {
             self.start_animation_loop(cx);
         }
+        let locale = self.locale();
         self.show_toast(
             match direction {
-                Rotation::Cw90 => "顺时针旋转 90°",
-                Rotation::Ccw90 => "逆时针旋转 90°",
+                Rotation::Cw90 => locale.pick(
+                    "顺时针旋转 90°",
+                    "順時針旋轉 90°",
+                    "Rotated 90° clockwise",
+                    "右に90°回転しました",
+                ),
+                Rotation::Ccw90 => locale.pick(
+                    "逆时针旋转 90°",
+                    "逆時針旋轉 90°",
+                    "Rotated 90° counter-clockwise",
+                    "左に90°回転しました",
+                ),
             },
             false,
             cx,
@@ -1110,11 +1205,27 @@ impl ViewRsApp {
             height: image.height as usize,
             bytes: Cow::Borrowed(bytes),
         };
+        let locale = self.locale();
         match Clipboard::new().and_then(|mut cb| cb.set_image(img_data)) {
-            Ok(()) => self.show_toast("已复制图片", false, cx),
+            Ok(()) => self.show_toast(
+                locale.pick(
+                    "已复制图片",
+                    "已複製圖片",
+                    "Image copied",
+                    "画像をコピーしました",
+                ),
+                false,
+                cx,
+            ),
             Err(err) => {
                 log::warn!("复制图片到剪贴板失败: {err}");
-                self.show_toast(format!("剪贴板暂不可用：{err}"), true, cx);
+                let msg = match locale {
+                    Locale::ZhCn => format!("剪贴板暂不可用：{err}"),
+                    Locale::ZhTw => format!("剪貼簿暫不可用：{err}"),
+                    Locale::EnUs => format!("Clipboard unavailable: {err}"),
+                    Locale::JaJp => format!("クリップボードを利用できません：{err}"),
+                };
+                self.show_toast(msg, true, cx);
             }
         }
     }

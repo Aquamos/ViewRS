@@ -18,6 +18,7 @@ use super::widgets::{
     build_tooltip, info_row, toolbar_divider, toolbar_icon_button, truncate_chars,
 };
 use crate::decoder::Rotation;
+use crate::i18n::Locale;
 use crate::metadata::open_map_url;
 use crate::settings::ToolbarPosition;
 use crate::viewer::{FitMode, ZOOM_STEP};
@@ -206,15 +207,26 @@ impl ViewRsApp {
         is_fullscreen: bool,
         cx: &mut Context<Self>,
     ) -> Div {
+        let locale = self.locale();
         let play_icon = if self.slideshow_active {
             "icons/pause.svg"
         } else {
             "icons/play.svg"
         };
         let play_tip = if self.slideshow_active {
-            "暂停播放（F5）"
+            locale.pick(
+                "暂停播放（F5）",
+                "暫停播放（F5）",
+                "Pause Slideshow (F5)",
+                "スライドショー一時停止 (F5)",
+            )
         } else {
-            "幻灯片（F5）"
+            locale.pick(
+                "幻灯片（F5）",
+                "投影片（F5）",
+                "Slideshow (F5)",
+                "スライドショー (F5)",
+            )
         };
         let full_icon = if is_fullscreen {
             "icons/minimize.svg"
@@ -222,38 +234,112 @@ impl ViewRsApp {
             "icons/maximize.svg"
         };
         let full_tip = if is_fullscreen {
-            "退出全屏（F11）"
+            locale.pick(
+                "退出全屏（F11）",
+                "退出全螢幕（F11）",
+                "Exit Fullscreen (F11)",
+                "フルスクリーン終了 (F11)",
+            )
         } else {
-            "全屏（F11）"
+            locale.pick(
+                "全屏（F11）",
+                "全螢幕（F11）",
+                "Fullscreen (F11)",
+                "フルスクリーン (F11)",
+            )
         };
         #[cfg(target_os = "macos")]
-        let open_tip = "打开图片（⌘O）";
+        let open_tip = locale.pick(
+            "打开图片（⌘O）",
+            "開啟圖片（⌘O）",
+            "Open Image (⌘O)",
+            "画像を開く (⌘O)",
+        );
         #[cfg(not(target_os = "macos"))]
-        let open_tip = "打开图片（Ctrl+O）";
+        let open_tip = locale.pick(
+            "打开图片（Ctrl+O）",
+            "開啟圖片（Ctrl+O）",
+            "Open Image (Ctrl+O)",
+            "画像を開く (Ctrl+O)",
+        );
         #[cfg(target_os = "macos")]
-        let open_dir_tip = "打开文件夹（⇧⌘O）";
+        let open_dir_tip = locale.pick(
+            "打开文件夹（⇧⌘O）",
+            "開啟資料夾（⇧⌘O）",
+            "Open Folder (⇧⌘O)",
+            "フォルダを開く (⇧⌘O)",
+        );
         #[cfg(not(target_os = "macos"))]
-        let open_dir_tip = "打开文件夹（Ctrl+Shift+O）";
+        let open_dir_tip = locale.pick(
+            "打开文件夹（Ctrl+Shift+O）",
+            "開啟資料夾（Ctrl+Shift+O）",
+            "Open Folder (Ctrl+Shift+O)",
+            "フォルダを開く (Ctrl+Shift+O)",
+        );
         #[cfg(target_os = "macos")]
-        let copy_tip = "复制图片（⌘C）";
+        let copy_tip = locale.pick(
+            "复制图片（⌘C）",
+            "複製圖片（⌘C）",
+            "Copy Image (⌘C)",
+            "画像をコピー (⌘C)",
+        );
         #[cfg(not(target_os = "macos"))]
-        let copy_tip = "复制图片（Ctrl+C）";
+        let copy_tip = locale.pick(
+            "复制图片（Ctrl+C）",
+            "複製圖片（Ctrl+C）",
+            "Copy Image (Ctrl+C)",
+            "画像をコピー (Ctrl+C)",
+        );
         #[cfg(target_os = "macos")]
-        let print_tip = "打印（⌘P）";
+        let print_tip = locale.pick("打印（⌘P）", "列印（⌘P）", "Print (⌘P)", "印刷 (⌘P)");
         #[cfg(not(target_os = "macos"))]
-        let print_tip = "打印（Ctrl+P）";
+        let print_tip = locale.pick(
+            "打印（Ctrl+P）",
+            "列印（Ctrl+P）",
+            "Print (Ctrl+P)",
+            "印刷 (Ctrl+P)",
+        );
         #[cfg(target_os = "macos")]
-        let edit_tip = "编辑（⌘E）";
+        let edit_tip = locale.pick("编辑（⌘E）", "編輯（⌘E）", "Edit (⌘E)", "編集 (⌘E)");
         #[cfg(not(target_os = "macos"))]
-        let edit_tip = "编辑（Ctrl+E）";
+        let edit_tip = locale.pick(
+            "编辑（Ctrl+E）",
+            "編輯（Ctrl+E）",
+            "Edit (Ctrl+E)",
+            "編集 (Ctrl+E)",
+        );
         #[cfg(target_os = "macos")]
-        let export_tip = "转换格式（⌘S）";
+        let export_tip = locale.pick(
+            "转换格式（⌘S）",
+            "轉換格式（⌘S）",
+            "Convert / Export (⌘S)",
+            "形式変換 / 書き出し (⌘S)",
+        );
         #[cfg(not(target_os = "macos"))]
-        let export_tip = "转换格式（Ctrl+S）";
+        let export_tip = locale.pick(
+            "转换格式（Ctrl+S）",
+            "轉換格式（Ctrl+S）",
+            "Convert / Export (Ctrl+S)",
+            "形式変換 / 書き出し (Ctrl+S)",
+        );
         #[cfg(target_os = "macos")]
-        let assoc_tip = "设置（⌘,）";
+        let assoc_tip = locale.pick("设置（⌘,）", "設定（⌘,）", "Settings (⌘,)", "設定 (⌘,)");
         #[cfg(not(target_os = "macos"))]
-        let assoc_tip = "设置（Ctrl+,）";
+        let assoc_tip = locale.pick(
+            "设置（Ctrl+,）",
+            "設定（Ctrl+,）",
+            "Settings (Ctrl+,)",
+            "設定 (Ctrl+,)",
+        );
+        #[cfg(target_os = "macos")]
+        let trash_tip = locale.pick("删除（⌫）", "刪除（⌫）", "Delete (⌫)", "削除 (⌫)");
+        #[cfg(not(target_os = "macos"))]
+        let trash_tip = locale.pick(
+            "删除（Delete）",
+            "刪除（Delete）",
+            "Delete (Delete)",
+            "削除 (Delete)",
+        );
 
         let theme = self.theme;
         #[cfg_attr(target_os = "macos", allow(unused_mut))]
@@ -300,7 +386,12 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "rot-ccw",
                 "icons/rotate-ccw.svg",
-                "逆时针旋转（Shift+R）",
+                locale.pick(
+                    "逆时针旋转（Shift+R）",
+                    "逆時針旋轉（Shift+R）",
+                    "Rotate Left (Shift+R)",
+                    "左に90°回転 (Shift+R)",
+                ),
                 theme,
                 palette,
                 false,
@@ -311,7 +402,12 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "rot-cw",
                 "icons/rotate-cw.svg",
-                "顺时针旋转（R）",
+                locale.pick(
+                    "顺时针旋转（R）",
+                    "順時針旋轉（R）",
+                    "Rotate Right (R)",
+                    "右に90°回転 (R)",
+                ),
                 theme,
                 palette,
                 false,
@@ -322,7 +418,12 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "fit",
                 "icons/actual-size.svg",
-                "切换视图：适应 / 1:1 / 贴图（1 / 2 / 3）",
+                locale.pick(
+                    "切换视图：适应 / 1:1 / 贴图（1 / 2 / 3）",
+                    "切換檢視：適應 / 1:1 / 貼圖（1 / 2 / 3）",
+                    "Cycle View: Fit / 1:1 / Frameless (1 / 2 / 3)",
+                    "表示切替：フィット / 1:1 / 枠なし (1 / 2 / 3)",
+                ),
                 theme,
                 palette,
                 self.frameless_fit_mode || self.viewport.mode() == FitMode::ActualSize,
@@ -333,7 +434,7 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "info",
                 "icons/info.svg",
-                "信息（I）",
+                locale.pick("信息（I）", "資訊（I）", "Image Info (I)", "画像情報 (I)"),
                 theme,
                 palette,
                 self.show_info,
@@ -393,7 +494,7 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "trash",
                 "icons/trash-2.svg",
-                "删除（Delete）",
+                trash_tip,
                 theme,
                 palette,
                 false,
@@ -418,7 +519,12 @@ impl ViewRsApp {
             bar = bar.child(toolbar_icon_button(
                 "pin",
                 "icons/pin.svg",
-                "窗口置顶（Ctrl+T）",
+                locale.pick(
+                    "窗口置顶（Ctrl+T）",
+                    "視窗置頂（Ctrl+T）",
+                    "Always on Top (Ctrl+T)",
+                    "常に手前に表示 (Ctrl+T)",
+                ),
                 theme,
                 palette,
                 self.always_on_top,
@@ -451,6 +557,7 @@ impl ViewRsApp {
         overlay_slide: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let locale = self.locale();
         let show_top_tools = self.settings.toolbar_position == ToolbarPosition::Top;
         let rot_deg = (self.rotation_turns % 4) as u16 * 90;
         let active_meta = if self.loading_preview.is_some() {
@@ -459,7 +566,12 @@ impl ViewRsApp {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                (name, "加载中…".to_owned())
+                (
+                    name,
+                    locale
+                        .pick("加载中…", "載入中…", "Loading…", "読み込み中…")
+                        .to_owned(),
+                )
             })
         } else {
             self.metadata.as_ref().map(|m| {
@@ -509,11 +621,23 @@ impl ViewRsApp {
         let mut actions = div().flex().items_center().h_full().gap_1().flex_shrink_0();
 
         if let Some(ref update) = self.available_update {
-            let label = format!("更新 v{}", update.version);
+            let label = format!(
+                "{} v{}",
+                locale.pick("更新", "更新", "Update", "更新"),
+                update.version
+            );
             actions = actions.child(
                 div()
                     .id("top-bar-update-btn")
-                    .tooltip(build_tooltip("发现新版本，点击查看", theme))
+                    .tooltip(build_tooltip(
+                        locale.pick(
+                            "发现新版本，点击查看",
+                            "發現新版本，點擊查看",
+                            "Update available — click to view",
+                            "新しいバージョンがあります",
+                        ),
+                        theme,
+                    ))
                     .h(px(24.0))
                     .px_2p5()
                     .mr_1()
@@ -551,7 +675,7 @@ impl ViewRsApp {
                     .child(window_control_button(
                         "win-min",
                         "icons/minus.svg",
-                        "最小化",
+                        locale.pick("最小化", "最小化", "Minimize", "最小化"),
                         theme,
                         WindowControlArea::Min,
                         palette,
@@ -561,7 +685,12 @@ impl ViewRsApp {
                     .child(window_control_button(
                         "win-max",
                         "icons/square.svg",
-                        "最大化 / 还原",
+                        locale.pick(
+                            "最大化 / 还原",
+                            "最大化 / 還原",
+                            "Maximize / Restore",
+                            "最大化 / 元に戻す",
+                        ),
                         theme,
                         WindowControlArea::Max,
                         palette,
@@ -571,7 +700,7 @@ impl ViewRsApp {
                     .child(window_control_button(
                         "win-close",
                         "icons/x.svg",
-                        "关闭",
+                        locale.pick("关闭", "關閉", "Close", "閉じる"),
                         theme,
                         WindowControlArea::Close,
                         palette,
@@ -634,7 +763,15 @@ impl ViewRsApp {
                         .child(
                             div()
                                 .id("titlebar-filename")
-                                .tooltip(build_tooltip("重命名（F2 / 双击）", theme))
+                                .tooltip(build_tooltip(
+                                    locale.pick(
+                                        "重命名（F2 / 双击）",
+                                        "重新命名（F2 / 雙擊）",
+                                        "Rename (F2 / Double-Click)",
+                                        "名前変更 (F2 / ダブルクリック)",
+                                    ),
+                                    theme,
+                                ))
                                 .px_1p5()
                                 .py(px(3.0))
                                 .rounded_md()
@@ -698,6 +835,7 @@ impl ViewRsApp {
         overlay_slide: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let locale = self.locale();
         let tools_at_bottom = self.settings.toolbar_position == ToolbarPosition::Bottom;
         let has_files = !self.files.is_empty();
         let total = self.files.len().max(1);
@@ -709,9 +847,15 @@ impl ViewRsApp {
 
         let status_label = if self.slideshow_active {
             if tools_at_bottom {
-                format!("播放 · {current}/{total}")
+                format!(
+                    "{} · {current}/{total}",
+                    locale.pick("播放", "播放", "Playing", "再生中")
+                )
             } else {
-                format!("幻灯片 · {current} / {total}")
+                format!(
+                    "{} · {current} / {total}",
+                    locale.pick("幻灯片", "投影片", "Slideshow", "スライド")
+                )
             }
         } else {
             format!("{current} / {total}")
@@ -723,7 +867,15 @@ impl ViewRsApp {
             left_group = left_group.child(
                 div()
                     .id("filmstrip-toggle")
-                    .tooltip(build_tooltip("缩略图（G）", self.theme))
+                    .tooltip(build_tooltip(
+                        locale.pick(
+                            "缩略图（G）",
+                            "縮圖（G）",
+                            "Filmstrip (G)",
+                            "サムネイル (G)",
+                        ),
+                        self.theme,
+                    ))
                     .w(px(28.0))
                     .h(px(28.0))
                     .flex()
@@ -817,9 +969,19 @@ impl ViewRsApp {
                 "icons/play.svg"
             };
             let tip = if self.anim_playing {
-                "暂停动图（Space）"
+                locale.pick(
+                    "暂停动图（Space）",
+                    "暫停動圖（Space）",
+                    "Pause Animation (Space)",
+                    "アニメーション一時停止 (Space)",
+                )
             } else {
-                "播放动图（Space）"
+                locale.pick(
+                    "播放动图（Space）",
+                    "播放動圖（Space）",
+                    "Play Animation (Space)",
+                    "アニメーション再生 (Space)",
+                )
             };
             left_group = left_group.child(
                 div()
@@ -914,7 +1076,10 @@ impl ViewRsApp {
                     .child(
                         div()
                             .id("zoom-out-btn")
-                            .tooltip(build_tooltip("缩小（-）", self.theme))
+                            .tooltip(build_tooltip(
+                                locale.pick("缩小（-）", "縮小（-）", "Zoom Out (-)", "縮小 (-)"),
+                                self.theme,
+                            ))
                             .w(px(28.0))
                             .h(px(28.0))
                             .flex_shrink_0()
@@ -940,7 +1105,12 @@ impl ViewRsApp {
                         div()
                             .id("zoom-toggle-btn")
                             .tooltip(build_tooltip(
-                                "切换视图：适应 / 1:1 / 贴图（1 / 2 / 3）",
+                                locale.pick(
+                                    "切换视图：适应 / 1:1 / 贴图（1 / 2 / 3）",
+                                    "切換檢視：適應 / 1:1 / 貼圖（1 / 2 / 3）",
+                                    "Cycle View: Fit / 1:1 / Frameless (1 / 2 / 3)",
+                                    "表示切替：フィット / 1:1 / 枠なし (1 / 2 / 3)",
+                                ),
                                 self.theme,
                             ))
                             .h(px(28.0))
@@ -964,7 +1134,10 @@ impl ViewRsApp {
                     .child(
                         div()
                             .id("zoom-in-btn")
-                            .tooltip(build_tooltip("放大（+）", self.theme))
+                            .tooltip(build_tooltip(
+                                locale.pick("放大（+）", "放大（+）", "Zoom In (+)", "拡大 (+)"),
+                                self.theme,
+                            ))
                             .w(px(28.0))
                             .h(px(28.0))
                             .flex_shrink_0()
@@ -1263,6 +1436,7 @@ impl ViewRsApp {
         let Some(meta) = self.metadata.as_ref() else {
             return div().into_any_element();
         };
+        let locale = self.locale();
 
         let mut panel = div()
             .id("info-overlay")
@@ -1291,7 +1465,12 @@ impl ViewRsApp {
                     .items_center()
                     .justify_between()
                     .mb_1()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("图片信息"))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(locale.pick(
+                        "图片信息",
+                        "圖片資訊",
+                        "Image Info",
+                        "画像情報",
+                    )))
                     .child(
                         div()
                             .id("info-close-btn")
@@ -1315,48 +1494,94 @@ impl ViewRsApp {
                             ),
                     ),
             )
-            .child(info_row("文件名", &meta.file_name, palette))
             .child(info_row(
-                "尺寸",
+                locale.pick("文件名", "檔案名稱", "File", "ファイル名"),
+                &meta.file_name,
+                palette,
+            ))
+            .child(info_row(
+                locale.pick("尺寸", "尺寸", "Dimensions", "サイズ"),
                 &format!("{} × {} px", meta.width, meta.height),
                 palette,
             ))
-            .child(info_row("体积", &meta.file_size, palette))
-            .child(info_row("格式", &meta.format_label, palette));
+            .child(info_row(
+                locale.pick("体积", "大小", "Size", "容量"),
+                &meta.file_size,
+                palette,
+            ))
+            .child(info_row(
+                locale.pick("格式", "格式", "Format", "形式"),
+                &meta.format_label,
+                palette,
+            ));
 
         if let Some(image) = self.current_image.as_ref()
             && image.is_animated()
         {
+            let frames_val = match locale {
+                Locale::ZhCn => format!("{} 帧", image.frame_count()),
+                Locale::ZhTw => format!("{} 幀", image.frame_count()),
+                Locale::EnUs => format!("{} frames", image.frame_count()),
+                Locale::JaJp => format!("{} フレーム", image.frame_count()),
+            };
             panel = panel.child(info_row(
-                "帧数",
-                &format!("{} 帧", image.frame_count()),
+                locale.pick("帧数", "幀數", "Frames", "フレーム数"),
+                &frames_val,
                 palette,
             ));
         }
 
         if let Some(ref camera) = meta.camera {
-            panel = panel.child(info_row("相机", camera, palette));
+            panel = panel.child(info_row(
+                locale.pick("相机", "相機", "Camera", "カメラ"),
+                camera,
+                palette,
+            ));
         }
         if let Some(ref lens) = meta.lens {
-            panel = panel.child(info_row("镜头", lens, palette));
+            panel = panel.child(info_row(
+                locale.pick("镜头", "鏡頭", "Lens", "レンズ"),
+                lens,
+                palette,
+            ));
         }
         if let Some(ref aperture) = meta.aperture {
-            panel = panel.child(info_row("光圈", aperture, palette));
+            panel = panel.child(info_row(
+                locale.pick("光圈", "光圈", "Aperture", "絞り"),
+                aperture,
+                palette,
+            ));
         }
         if let Some(ref shutter) = meta.shutter_speed {
-            panel = panel.child(info_row("快门", shutter, palette));
+            panel = panel.child(info_row(
+                locale.pick("快门", "快門", "Shutter", "シャッター"),
+                shutter,
+                palette,
+            ));
         }
         if let Some(ref iso) = meta.iso {
             panel = panel.child(info_row("ISO", iso, palette));
         }
         if let Some(ref taken_at) = meta.taken_at {
-            panel = panel.child(info_row("拍摄时间", taken_at, palette));
+            panel = panel.child(info_row(
+                locale.pick("拍摄时间", "拍攝時間", "Taken", "撮影日時"),
+                taken_at,
+                palette,
+            ));
         }
         if let Some(ref orientation) = meta.orientation {
-            panel = panel.child(info_row("方向", orientation, palette));
+            panel = panel.child(info_row(
+                locale.pick("方向", "方向", "Orientation", "向き"),
+                orientation,
+                palette,
+            ));
         }
         if let Some(ref software) = meta.software {
-            panel = panel.child(info_row("软件", software, palette));
+            panel = panel.child(info_row(
+                locale.pick("软件", "軟體", "Software", "ソフトウェア"),
+                software,
+                palette,
+            ));
         }
 
         if let Some(ref gps) = meta.gps {
@@ -1364,10 +1589,23 @@ impl ViewRsApp {
             let map_url = gps.map_url();
             panel = panel
                 .child(div().h(px(1.0)).my_1().bg(rgb(palette.border_color)))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("GPS 位置"))
-                .child(info_row("坐标", &coords, palette));
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(locale.pick(
+                    "GPS 位置",
+                    "GPS 位置",
+                    "GPS Location",
+                    "GPS 位置情報",
+                )))
+                .child(info_row(
+                    locale.pick("坐标", "座標", "Coords", "座標"),
+                    &coords,
+                    palette,
+                ));
             if let Some(alt) = gps.altitude_m {
-                panel = panel.child(info_row("海拔", &format!("{alt:.1} m"), palette));
+                panel = panel.child(info_row(
+                    locale.pick("海拔", "海拔", "Altitude", "標高"),
+                    &format!("{alt:.1} m"),
+                    palette,
+                ));
             }
             panel = panel.child(
                 div()
@@ -1384,11 +1622,28 @@ impl ViewRsApp {
                     .hover(move |style| style.bg(rgb(palette.hover_bg)))
                     .on_click(
                         cx.listener(move |this, _, _, cx| match open_map_url(&map_url) {
-                            Ok(()) => this.show_toast("已在浏览器打开地图", false, cx),
+                            Ok(()) => {
+                                let loc = this.locale();
+                                this.show_toast(
+                                    loc.pick(
+                                        "已在浏览器打开地图",
+                                        "已在瀏覽器開啟地圖",
+                                        "Opened map in browser",
+                                        "ブラウザで地図を開きました",
+                                    ),
+                                    false,
+                                    cx,
+                                );
+                            }
                             Err(err) => this.show_toast(err, true, cx),
                         }),
                     )
-                    .child("在地图中打开 ↗"),
+                    .child(locale.pick(
+                        "在地图中打开 ↗",
+                        "在地圖中開啟 ↗",
+                        "Open in Maps ↗",
+                        "地図で開く ↗",
+                    )),
             );
         }
 
@@ -1401,7 +1656,12 @@ impl ViewRsApp {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("AI 生成信息"))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(locale.pick(
+                            "AI 生成信息",
+                            "AI 生成資訊",
+                            "AI Generation",
+                            "AI 生成情報",
+                        )))
                         .child(
                             div()
                                 .px_2()
@@ -1425,7 +1685,14 @@ impl ViewRsApp {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child(div().text_color(rgb(palette.text_muted)).child("提示词"))
+                                .child(
+                                    div().text_color(rgb(palette.text_muted)).child(locale.pick(
+                                        "提示词",
+                                        "提示詞",
+                                        "Prompt",
+                                        "プロンプト",
+                                    )),
+                                )
                                 .child(
                                     div()
                                         .id("copy-ai-prompt-btn")
@@ -1438,20 +1705,36 @@ impl ViewRsApp {
                                         .cursor_pointer()
                                         .hover(move |style| style.bg(rgb(palette.hover_bg)))
                                         .on_click(cx.listener(move |this, _, _, cx| {
+                                            let loc = this.locale();
                                             match Clipboard::new()
                                                 .and_then(|mut cb| cb.set_text(full_prompt.clone()))
                                             {
-                                                Ok(()) => {
-                                                    this.show_toast("已复制提示词", false, cx)
-                                                }
-                                                Err(err) => this.show_toast(
-                                                    format!("复制失败：{err}"),
-                                                    true,
+                                                Ok(()) => this.show_toast(
+                                                    loc.pick(
+                                                        "已复制提示词",
+                                                        "已複製提示詞",
+                                                        "Prompt copied",
+                                                        "プロンプトをコピーしました",
+                                                    ),
+                                                    false,
                                                     cx,
                                                 ),
+                                                Err(err) => {
+                                                    let msg = match loc {
+                                                        Locale::ZhCn => format!("复制失败：{err}"),
+                                                        Locale::ZhTw => format!("複製失敗：{err}"),
+                                                        Locale::EnUs => {
+                                                            format!("Copy failed: {err}")
+                                                        }
+                                                        Locale::JaJp => {
+                                                            format!("コピー失敗：{err}")
+                                                        }
+                                                    };
+                                                    this.show_toast(msg, true, cx);
+                                                }
                                             }
                                         }))
-                                        .child("复制"),
+                                        .child(locale.pick("复制", "複製", "Copy", "コピー")),
                                 ),
                         )
                         .child(
@@ -1473,11 +1756,12 @@ impl ViewRsApp {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(
-                            div()
-                                .text_color(rgb(palette.text_muted))
-                                .child("反向提示词"),
-                        )
+                        .child(div().text_color(rgb(palette.text_muted)).child(locale.pick(
+                            "反向提示词",
+                            "反向提示詞",
+                            "Negative Prompt",
+                            "ネガティブプロンプト",
+                        )))
                         .child(
                             div()
                                 .p_2()
@@ -1496,7 +1780,12 @@ impl ViewRsApp {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_color(rgb(palette.text_muted)).child("参数"))
+                        .child(div().text_color(rgb(palette.text_muted)).child(locale.pick(
+                            "参数",
+                            "參數",
+                            "Parameters",
+                            "パラメータ",
+                        )))
                         .child(
                             div()
                                 .text_color(rgb(palette.text_primary))

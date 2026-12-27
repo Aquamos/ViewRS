@@ -138,7 +138,17 @@ impl ViewRsApp {
             cx,
         );
         self.maybe_upgrade_proxy_to_full(window, cx);
-        self.show_toast("无边框贴图 · 拖动移动，按 Esc 退出", true, cx);
+        let locale = self.locale();
+        self.show_toast(
+            locale.pick(
+                "无边框贴图 · 拖动移动，按 Esc 退出",
+                "無邊框貼圖 · 拖曳移動，按 Esc 退出",
+                "Frameless Fit · Drag to move, Esc to exit",
+                "枠なしフィット · ドラッグで移動、Esc で終了",
+            ),
+            true,
+            cx,
+        );
         cx.notify();
     }
 
@@ -174,7 +184,17 @@ impl ViewRsApp {
             );
         }
         if show_hint {
-            self.show_toast("已退出贴图模式", false, cx);
+            let locale = self.locale();
+            self.show_toast(
+                locale.pick(
+                    "已退出贴图模式",
+                    "已退出貼圖模式",
+                    "Exited frameless mode",
+                    "枠なしモードを終了しました",
+                ),
+                false,
+                cx,
+            );
         }
         cx.notify();
     }
@@ -439,7 +459,17 @@ impl ViewRsApp {
                     self.viewport_size.1,
                 );
                 self.animate_zoom_from(from_zoom, from_pan_x, from_pan_y, cx);
-                self.show_toast("适应窗口", false, cx);
+                let locale = self.locale();
+                self.show_toast(
+                    locale.pick(
+                        "适应窗口",
+                        "適應視窗",
+                        "Fit to Window",
+                        "ウィンドウに合わせる",
+                    ),
+                    false,
+                    cx,
+                );
                 cx.notify();
                 return;
             }
@@ -453,7 +483,17 @@ impl ViewRsApp {
         );
         self.animate_zoom_from(from_zoom, from_pan_x, from_pan_y, cx);
         self.maybe_upgrade_proxy_to_full(window, cx);
-        self.show_toast("实际尺寸 1:1 · 再点进入无边框贴图", false, cx);
+        let locale = self.locale();
+        self.show_toast(
+            locale.pick(
+                "实际尺寸 1:1 · 再点进入无边框贴图",
+                "實際尺寸 1:1 · 再點進入無邊框貼圖",
+                "Actual Size 1:1 · Click again for Frameless Fit",
+                "等倍 1:1 · もう一度押すと枠なしフィット",
+            ),
+            false,
+            cx,
+        );
         cx.notify();
     }
 
@@ -528,7 +568,17 @@ impl ViewRsApp {
         if self.slideshow_active {
             self.slideshow_active = false;
             self.slideshow_generation = self.slideshow_generation.wrapping_add(1);
-            self.show_toast_with_duration("已停止幻灯片", Duration::from_millis(650), cx);
+            let locale = self.locale();
+            self.show_toast_with_duration(
+                locale.pick(
+                    "已停止幻灯片",
+                    "已停止投影片",
+                    "Slideshow stopped",
+                    "スライドショーを停止しました",
+                ),
+                Duration::from_millis(650),
+                cx,
+            );
             return;
         }
         if self.show_print_dialog {
@@ -560,6 +610,10 @@ impl ViewRsApp {
             self.close_assoc_dialog(cx);
             return;
         }
+        if self.context_menu_pos.is_some() {
+            self.close_context_menu(cx);
+            return;
+        }
         if self.frameless_fit_mode {
             self.exit_frameless_fit(window, true, cx);
             return;
@@ -580,7 +634,17 @@ impl ViewRsApp {
             self.chrome_visible = true;
             self.peeking_top_bar = false;
             self.persist_settings();
-            self.show_toast("工具栏已恢复", false, cx);
+            let locale = self.locale();
+            self.show_toast(
+                locale.pick(
+                    "工具栏已恢复",
+                    "工具列已恢復",
+                    "Toolbar restored",
+                    "ツールバーを復元しました",
+                ),
+                false,
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -645,6 +709,9 @@ impl ViewRsApp {
         self.mark_active();
         if self.has_modal_dialog() {
             return;
+        }
+        if self.context_menu_pos.take().is_some() {
+            cx.notify();
         }
         let Some(image) = self.current_image.as_ref() else {
             return;
@@ -725,10 +792,21 @@ impl ViewRsApp {
             let result = task.await;
             let _ = this.update(cx, |app, cx| match result {
                 Ok(()) => {
+                    let locale = app.locale();
                     let msg = if target {
-                        "窗口已置顶"
+                        locale.pick(
+                            "窗口已置顶",
+                            "視窗已置頂",
+                            "Always on top enabled",
+                            "常に手前に表示します",
+                        )
                     } else {
-                        "已取消置顶"
+                        locale.pick(
+                            "已取消置顶",
+                            "已取消置頂",
+                            "Always on top disabled",
+                            "常に手前に表示を解除しました",
+                        )
                     };
                     app.show_toast(msg, false, cx);
                 }
@@ -753,6 +831,33 @@ impl ViewRsApp {
             })
     }
 
+    pub(super) fn can_drag_image(&self) -> bool {
+        if self.settings.free_drag_image {
+            return self.current_image.is_some();
+        }
+        self.current_image.as_ref().is_some_and(|img| {
+            let draw_w = img.orig_width as f32 * self.viewport.zoom();
+            let draw_h = img.orig_height as f32 * self.viewport.zoom();
+            draw_w > self.viewport_size.0 + 0.5 || draw_h > self.viewport_size.1 + 0.5
+        })
+    }
+
+    pub(super) fn on_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.mark_active();
+        if self.has_modal_dialog() {
+            return;
+        }
+        if self.should_show_chrome() && f32::from(event.position.y) < TOP_BAR_HEIGHT {
+            return;
+        }
+        self.open_context_menu(event.position, cx);
+    }
+
     pub(super) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -762,6 +867,9 @@ impl ViewRsApp {
         self.mark_active();
         if self.has_modal_dialog() {
             return;
+        }
+        if self.context_menu_pos.take().is_some() {
+            cx.notify();
         }
         if self.should_show_chrome() && f32::from(event.position.y) < TOP_BAR_HEIGHT {
             return;
@@ -792,7 +900,7 @@ impl ViewRsApp {
             // 不消费按下事件，交由系统原生 WindowControlArea::Drag (HTCAPTION) 流畅拖动窗口。
             return;
         }
-        if self.current_image.is_some() {
+        if self.can_drag_image() {
             self.zoom_anim = None;
             self.is_dragging = true;
             self.last_mouse_pos = Some(event.position);
@@ -836,13 +944,14 @@ impl ViewRsApp {
             self.mark_active();
             let dx = f32::from(event.position.x - prev.x);
             let dy = f32::from(event.position.y - prev.y);
-            self.viewport.pan_by(
+            self.viewport.pan_by_clamped(
                 dx,
                 dy,
                 orig_w,
                 orig_h,
                 self.viewport_size.0,
                 self.viewport_size.1,
+                self.settings.free_drag_image,
             );
             self.last_mouse_pos = Some(event.position);
             cx.notify();

@@ -10,6 +10,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::i18n::{LanguagePref, Locale};
+
 /// 可选的幻灯片自动切换间隔（秒）。
 pub const SLIDESHOW_INTERVAL_OPTIONS: &[u64] = &[1, 2, 3, 5, 8, 10];
 /// 可选的滚轮缩放步进百分比（`12` 表示每次 `1.12×`）。
@@ -53,21 +55,41 @@ impl WheelAction {
     /// 全部滚轮行为选项。
     pub const ALL: &'static [Self] = &[Self::Zoom, Self::Navigate];
 
-    /// 面向界面的中文短标签（同时标明按住 Ctrl / ⌘ 时的互补行为）。
+    /// 面向界面的短标签（同时标明按住 Ctrl / ⌘ 时的互补行为）。
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, locale: Locale) -> &'static str {
         #[cfg(target_os = "macos")]
         {
             match self {
-                Self::Zoom => "缩放 · ⌘ 切图",
-                Self::Navigate => "切图 · ⌘ 缩放",
+                Self::Zoom => locale.pick(
+                    "缩放 · ⌘ 切图",
+                    "縮放 · ⌘ 切圖",
+                    "Zoom · ⌘ Prev/Next",
+                    "ズーム · ⌘ 切替",
+                ),
+                Self::Navigate => locale.pick(
+                    "切图 · ⌘ 缩放",
+                    "切圖 · ⌘ 縮放",
+                    "Prev/Next · ⌘ Zoom",
+                    "切替 · ⌘ ズーム",
+                ),
             }
         }
         #[cfg(not(target_os = "macos"))]
         {
             match self {
-                Self::Zoom => "缩放 · Ctrl 切图",
-                Self::Navigate => "切图 · Ctrl 缩放",
+                Self::Zoom => locale.pick(
+                    "缩放 · Ctrl 切图",
+                    "縮放 · Ctrl 切圖",
+                    "Zoom · Ctrl Prev/Next",
+                    "ズーム · Ctrl 切替",
+                ),
+                Self::Navigate => locale.pick(
+                    "切图 · Ctrl 缩放",
+                    "切圖 · Ctrl 縮放",
+                    "Prev/Next · Ctrl Zoom",
+                    "切替 · Ctrl ズーム",
+                ),
             }
         }
     }
@@ -106,12 +128,12 @@ impl ToolbarPosition {
     /// 全部工具栏位置选项。
     pub const ALL: &'static [Self] = &[Self::Top, Self::Bottom];
 
-    /// 面向界面的中文短标签。
+    /// 面向界面的短标签。
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::Top => "顶部",
-            Self::Bottom => "底部",
+            Self::Top => locale.pick("顶部", "頂部", "Top", "上部"),
+            Self::Bottom => locale.pick("底部", "底部", "Bottom", "下部"),
         }
     }
 
@@ -139,12 +161,12 @@ impl TransitionMode {
     pub const ALL: &'static [Self] = &[Self::None, Self::Fade, Self::Slide, Self::Zoom];
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::None => "无",
-            Self::Fade => "淡入",
-            Self::Slide => "滑动",
-            Self::Zoom => "缩放",
+            Self::None => locale.pick("无", "無", "None", "なし"),
+            Self::Fade => locale.pick("淡入", "淡入", "Fade", "フェード"),
+            Self::Slide => locale.pick("滑动", "滑動", "Slide", "スライド"),
+            Self::Zoom => locale.pick("缩放", "縮放", "Zoom", "ズーム"),
         }
     }
 
@@ -185,6 +207,8 @@ pub struct AppSettings {
     pub slideshow_interval_secs: u64,
     /// 翻图到达首尾时是否循环切换。
     pub loop_navigation: bool,
+    /// 未放大时是否允许在窗口内自由拖动图片（关闭时仅图片超出窗口才可拖动）。
+    pub free_drag_image: bool,
     /// 滚轮单次缩放步进百分比（10–25）。
     pub wheel_zoom_percent: u8,
     /// 打开 GIF / WebP 动图时是否自动播放。
@@ -203,6 +227,8 @@ pub struct AppSettings {
     pub toolbar_position: ToolbarPosition,
     /// 启动后延迟 1 分钟静默自动检查更新。
     pub auto_check_updates: bool,
+    /// 界面语言偏好（默认跟随系统）。
+    pub language: LanguagePref,
 }
 
 impl Default for AppSettings {
@@ -214,6 +240,7 @@ impl Default for AppSettings {
             filmstrip_count: 7,
             slideshow_interval_secs: 3,
             loop_navigation: true,
+            free_drag_image: true,
             wheel_zoom_percent: 12,
             anim_auto_play: true,
             toolbar_hide_secs: 0,
@@ -223,6 +250,7 @@ impl Default for AppSettings {
             wheel_action: WheelAction::Zoom,
             toolbar_position: ToolbarPosition::Top,
             auto_check_updates: true,
+            language: LanguagePref::Auto,
         }
     }
 }
@@ -293,6 +321,7 @@ impl AppSettings {
              filmstrip_count={}\n\
              slideshow_interval_secs={}\n\
              loop_navigation={}\n\
+             free_drag_image={}\n\
              wheel_zoom_percent={}\n\
              anim_auto_play={}\n\
              toolbar_hide_secs={}\n\
@@ -301,13 +330,15 @@ impl AppSettings {
              transition_mode={}\n\
              wheel_action={}\n\
              toolbar_position={}\n\
-             auto_check_updates={}\n",
+             auto_check_updates={}\n\
+             language={}\n",
             self.dark_theme,
             self.show_checkerboard,
             self.show_filmstrip,
             self.filmstrip_count,
             self.slideshow_interval_secs,
             self.loop_navigation,
+            self.free_drag_image,
             self.wheel_zoom_percent,
             self.anim_auto_play,
             toolbar_hide,
@@ -317,6 +348,7 @@ impl AppSettings {
             self.wheel_action.as_key(),
             self.toolbar_position.as_key(),
             self.auto_check_updates,
+            self.language.as_key(),
         )
     }
 
@@ -364,6 +396,11 @@ impl AppSettings {
                 "loop_navigation" => {
                     if let Ok(b) = val.parse::<bool>() {
                         s.loop_navigation = b;
+                    }
+                }
+                "free_drag_image" => {
+                    if let Ok(b) = val.parse::<bool>() {
+                        s.free_drag_image = b;
                     }
                 }
                 "wheel_zoom_percent" => {
@@ -419,6 +456,11 @@ impl AppSettings {
                 "auto_check_updates" => {
                     if let Ok(b) = val.parse::<bool>() {
                         s.auto_check_updates = b;
+                    }
+                }
+                "language" => {
+                    if let Some(lang) = LanguagePref::from_key(val) {
+                        s.language = lang;
                     }
                 }
                 _ => {}
@@ -496,6 +538,7 @@ mod tests {
             filmstrip_count: 9,
             slideshow_interval_secs: 8,
             loop_navigation: false,
+            free_drag_image: false,
             wheel_zoom_percent: 20,
             anim_auto_play: false,
             toolbar_hide_secs: 3,
@@ -505,6 +548,7 @@ mod tests {
             wheel_action: WheelAction::Navigate,
             toolbar_position: ToolbarPosition::Bottom,
             auto_check_updates: false,
+            language: LanguagePref::JaJp,
         };
         let ini = custom.to_ini();
         let parsed = AppSettings::from_ini(&ini);

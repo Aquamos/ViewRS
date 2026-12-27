@@ -32,6 +32,7 @@ impl ViewRsApp {
         palette: ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let locale = self.locale();
         div()
             .flex()
             .flex_col()
@@ -44,7 +45,12 @@ impl ViewRsApp {
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.text_primary))
-                    .child("拖放图片或文件夹到此处"),
+                    .child(locale.pick(
+                        "拖放图片或文件夹到此处",
+                        "拖放圖片或資料夾到此處",
+                        "Drop an image or folder here",
+                        "画像またはフォルダをここにドロップ",
+                    )),
             )
             .child({
                 let primary_fg = match self.theme {
@@ -72,7 +78,12 @@ impl ViewRsApp {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(primary_fg))
                             .on_click(cx.listener(|this, _, w, cx| this.open_file_dialog(w, cx)))
-                            .child("打开图片…"),
+                            .child(locale.pick(
+                                "打开图片…",
+                                "開啟圖片…",
+                                "Open Image…",
+                                "画像を開く…",
+                            )),
                     )
                     .child(
                         div()
@@ -92,7 +103,12 @@ impl ViewRsApp {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_primary))
                             .on_click(cx.listener(|this, _, w, cx| this.open_folder_dialog(w, cx)))
-                            .child("打开文件夹…"),
+                            .child(locale.pick(
+                                "打开文件夹…",
+                                "開啟資料夾…",
+                                "Open Folder…",
+                                "フォルダを開く…",
+                            )),
                     )
             })
             .child(
@@ -114,7 +130,7 @@ impl ViewRsApp {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_assoc_dialog(cx);
                             }))
-                            .child("设置"),
+                            .child(locale.pick("设置", "設定", "Settings", "設定")),
                     ),
             )
     }
@@ -122,6 +138,7 @@ impl ViewRsApp {
 
 impl Render for ViewRsApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = self.locale();
         let palette = self.theme.palette();
         let is_fullscreen = window.is_fullscreen();
         let reduce_motion = cx.reduce_motion();
@@ -453,6 +470,7 @@ impl Render for ViewRsApp {
             .on_pinch(cx.listener(Self::on_pinch))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up));
@@ -653,8 +671,10 @@ impl Render for ViewRsApp {
             }
             stage = if self.is_dragging {
                 stage.cursor_grabbing()
-            } else {
+            } else if self.can_drag_image() || self.canvas_window_drag_active() {
                 stage.cursor_grab()
+            } else {
+                stage
             };
 
             if self.nav_fade.is_visible() {
@@ -664,7 +684,15 @@ impl Render for ViewRsApp {
                     .child(
                         div()
                             .id("stage-prev-btn")
-                            .tooltip(build_tooltip("上一张（←）", theme))
+                            .tooltip(build_tooltip(
+                                locale.pick(
+                                    "上一张（←）",
+                                    "上一張（←）",
+                                    "Previous (←)",
+                                    "前の画像 (←)",
+                                ),
+                                theme,
+                            ))
                             .on_hover(cx.listener(|this, hovered, _, cx| {
                                 this.set_nav_hovered(*hovered, cx);
                             }))
@@ -694,7 +722,15 @@ impl Render for ViewRsApp {
                     .child(
                         div()
                             .id("stage-next-btn")
-                            .tooltip(build_tooltip("下一张（→）", theme))
+                            .tooltip(build_tooltip(
+                                locale.pick(
+                                    "下一张（→）",
+                                    "下一張（→）",
+                                    "Next (→)",
+                                    "次の画像 (→)",
+                                ),
+                                theme,
+                            ))
                             .on_hover(cx.listener(|this, hovered, _, cx| {
                                 this.set_nav_hovered(*hovered, cx);
                             }))
@@ -737,10 +773,16 @@ impl Render for ViewRsApp {
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let err_msg = self
-                .load_error
-                .clone()
-                .unwrap_or_else(|| "无法读取该图片".to_owned());
+            let err_msg = self.load_error.clone().unwrap_or_else(|| {
+                locale
+                    .pick(
+                        "无法读取该图片",
+                        "無法讀取該圖片",
+                        "Unable to load image",
+                        "画像を読み込めません",
+                    )
+                    .to_owned()
+            });
             let mut err_stage = div()
                 .relative()
                 .size_full()
@@ -773,7 +815,15 @@ impl Render for ViewRsApp {
                     .child(
                         div()
                             .id("stage-prev-btn")
-                            .tooltip(build_tooltip("上一张（←）", theme))
+                            .tooltip(build_tooltip(
+                                locale.pick(
+                                    "上一张（←）",
+                                    "上一張（←）",
+                                    "Previous (←)",
+                                    "前の画像 (←)",
+                                ),
+                                theme,
+                            ))
                             .on_hover(cx.listener(|this, hovered, _, cx| {
                                 this.set_nav_hovered(*hovered, cx);
                             }))
@@ -803,7 +853,15 @@ impl Render for ViewRsApp {
                     .child(
                         div()
                             .id("stage-next-btn")
-                            .tooltip(build_tooltip("下一张（→）", theme))
+                            .tooltip(build_tooltip(
+                                locale.pick(
+                                    "下一张（→）",
+                                    "下一張（→）",
+                                    "Next (→)",
+                                    "次の画像 (→)",
+                                ),
+                                theme,
+                            ))
                             .on_hover(cx.listener(|this, hovered, _, cx| {
                                 this.set_nav_hovered(*hovered, cx);
                             }))
@@ -870,6 +928,12 @@ impl Render for ViewRsApp {
 
         if self.info_fade.is_visible() && self.metadata.is_some() {
             canvas = canvas.child(self.render_info_overlay(palette, self.info_fade.value(), cx));
+        }
+
+        if let Some(menu_pos) = self.context_menu_pos
+            && !self.has_modal_dialog()
+        {
+            canvas = canvas.child(self.render_context_menu(menu_pos, window, palette, cx));
         }
 
         if self.show_print_dialog

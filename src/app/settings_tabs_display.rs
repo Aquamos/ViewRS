@@ -8,6 +8,7 @@ use gpui::{
 use super::ViewRsApp;
 use super::theme::{ThemeMode, ThemePalette};
 use super::widgets::{settings_cell_divider, settings_switch_pill};
+use crate::i18n::LanguagePref;
 use crate::settings::{
     FILMSTRIP_COUNT_OPTIONS, NAV_BUTTONS_HIDE_OPTIONS, NAV_BUTTONS_OFF, SLIDESHOW_INTERVAL_OPTIONS,
     TOOLBAR_HIDE_OFF, TOOLBAR_HIDE_OPTIONS, ToolbarPosition, TransitionMode, WHEEL_ZOOM_OPTIONS,
@@ -24,6 +25,7 @@ impl ViewRsApp {
         theme_icon: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let locale = self.locale();
         let switch_pill =
             |id: &'static str,
              on: bool,
@@ -32,16 +34,63 @@ impl ViewRsApp {
             };
         let cell_divider = || settings_cell_divider(palette);
 
+        // Language chips (always show native autonyms so users can always switch back)
+        let mut lang_chips = div().flex().items_center().gap_1();
+        for (i, &pref) in LanguagePref::ALL.iter().enumerate() {
+            let selected = self.settings.language == pref;
+            lang_chips = lang_chips.child(
+                div()
+                    .id(("settings-lang", i))
+                    .h(px(26.0))
+                    .px_2()
+                    .whitespace_nowrap()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .bg(rgb(if selected {
+                        palette.active_bg
+                    } else {
+                        palette.canvas_bg
+                    }))
+                    .border_1()
+                    .border_color(rgb(if selected {
+                        palette.accent
+                    } else {
+                        palette.border_color
+                    }))
+                    .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .font_weight(if selected {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(rgb(if selected {
+                        palette.accent
+                    } else {
+                        palette.text_primary
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.language = pref;
+                        this.persist_settings();
+                        cx.notify();
+                    }))
+                    .child(pref.chip_label(locale)),
+            );
+        }
+
         // Toolbar hide chips (unified for windowed & fullscreen)
         let mut toolbar_hide_chips = div().flex().items_center().gap_1p5();
         for (i, &secs) in TOOLBAR_HIDE_OPTIONS.iter().enumerate() {
             let selected = self.settings.toolbar_hide_secs == secs;
             let label = if secs == TOOLBAR_HIDE_OFF {
-                "隐藏".to_owned()
+                locale.pick("隐藏", "隱藏", "Hide", "非表示").to_owned()
             } else if secs == 0 {
-                "常驻".to_owned()
+                locale.pick("常驻", "常駐", "Always", "常時").to_owned()
             } else {
-                format!("{secs}秒")
+                locale.secs_label(secs)
             };
             toolbar_hide_chips = toolbar_hide_chips.child(
                 div()
@@ -81,8 +130,14 @@ impl ViewRsApp {
                         if secs == TOOLBAR_HIDE_OFF {
                             this.chrome_visible = false;
                             this.peeking_top_bar = false;
+                            let loc = this.locale();
                             this.show_toast(
-                                "工具栏已隐藏 · 移至顶部边缘呼出，按 Esc 恢复",
+                                loc.pick(
+                                    "工具栏已隐藏 · 移至顶部边缘呼出，按 Esc 恢复",
+                                    "工具列已隱藏 · 移至頂部邊緣喚出，按 Esc 恢復",
+                                    "Toolbar hidden · Hover top edge to peek, Esc to restore",
+                                    "ツールバー非表示 · 上端ホバーで表示、Esc で復元",
+                                ),
                                 true,
                                 cx,
                             );
@@ -105,11 +160,11 @@ impl ViewRsApp {
         for (i, &secs) in NAV_BUTTONS_HIDE_OPTIONS.iter().enumerate() {
             let selected = self.settings.nav_buttons_hide_secs == secs;
             let label = if secs == NAV_BUTTONS_OFF {
-                "隐藏".to_owned()
+                locale.pick("隐藏", "隱藏", "Hide", "非表示").to_owned()
             } else if secs == 0 {
-                "常驻".to_owned()
+                locale.pick("常驻", "常駐", "Always", "常時").to_owned()
             } else {
-                format!("{secs}秒")
+                locale.secs_label(secs)
             };
             nav_chips = nav_chips.child(
                 div()
@@ -165,7 +220,7 @@ impl ViewRsApp {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(palette.text_muted))
-                        .child("外观"),
+                        .child(locale.pick("外观", "外觀", "Appearance", "外観")),
                 )
                 .child(
                     div()
@@ -176,6 +231,39 @@ impl ViewRsApp {
                         .overflow_hidden()
                         .flex()
                         .flex_col()
+                        .child(
+                            div()
+                                .h(px(48.0))
+                                .px_4()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .flex_shrink_0()
+                                        .child(
+                                            svg()
+                                                .path("icons/info.svg")
+                                                .size(px(15.0))
+                                                .text_color(rgb(palette.text_muted)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(palette.text_primary))
+                                                .child(
+                                                    locale.pick("语言", "語言", "Language", "言語"),
+                                                ),
+                                        ),
+                                )
+                                .child(lang_chips),
+                        )
+                        .child(cell_divider())
                         .child(
                             div()
                                 .h(px(48.0))
@@ -199,7 +287,12 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("主题"),
+                                                .child(locale.pick(
+                                                    "主题",
+                                                    "主題",
+                                                    "Theme",
+                                                    "テーマ",
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -248,7 +341,12 @@ impl ViewRsApp {
                                                     this.persist_settings();
                                                     cx.notify();
                                                 }))
-                                                .child("深色"),
+                                                .child(locale.pick(
+                                                    "深色",
+                                                    "深色",
+                                                    "Dark",
+                                                    "ダーク",
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -281,7 +379,12 @@ impl ViewRsApp {
                                                     this.persist_settings();
                                                     cx.notify();
                                                 }))
-                                                .child("浅色"),
+                                                .child(locale.pick(
+                                                    "浅色",
+                                                    "淺色",
+                                                    "Light",
+                                                    "ライト",
+                                                )),
                                         ),
                                 ),
                         )
@@ -309,7 +412,12 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("透明底纹"),
+                                                .child(locale.pick(
+                                                    "透明底纹",
+                                                    "透明底紋",
+                                                    "Transparency Grid",
+                                                    "透明グリッド",
+                                                )),
                                         ),
                                 )
                                 .child(switch_pill(
@@ -346,7 +454,12 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("缩略图"),
+                                                .child(locale.pick(
+                                                    "缩略图",
+                                                    "縮圖",
+                                                    "Filmstrip",
+                                                    "サムネイル",
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -394,7 +507,12 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("缩略图数量"),
+                                                .child(locale.pick(
+                                                    "缩略图数量",
+                                                    "縮圖數量",
+                                                    "Filmstrip Count",
+                                                    "サムネイル数",
+                                                )),
                                         ),
                                 )
                                 .child({
@@ -440,7 +558,7 @@ impl ViewRsApp {
                                                     this.persist_settings();
                                                     cx.notify();
                                                 }))
-                                                .child(format!("{count}张")),
+                                                .child(locale.count_label(count)),
                                         );
                                     }
                                     count_chips
@@ -470,7 +588,12 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("工具栏位置"),
+                                                .child(locale.pick(
+                                                    "工具栏位置",
+                                                    "工具列位置",
+                                                    "Toolbar Position",
+                                                    "ツールバー位置",
+                                                )),
                                         ),
                                 )
                                 .child({
@@ -515,7 +638,7 @@ impl ViewRsApp {
                                                     this.persist_settings();
                                                     cx.notify();
                                                 }))
-                                                .child(pos.label()),
+                                                .child(pos.label(locale)),
                                         );
                                     }
                                     pos_chips
@@ -545,7 +668,12 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("工具栏显示"),
+                                                .child(locale.pick(
+                                                    "工具栏显示",
+                                                    "工具列顯示",
+                                                    "Toolbar Visibility",
+                                                    "ツールバー表示",
+                                                )),
                                         ),
                                 )
                                 .child(toolbar_hide_chips),
@@ -574,7 +702,12 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("翻页按钮"),
+                                                .child(locale.pick(
+                                                    "翻页按钮",
+                                                    "翻頁按鈕",
+                                                    "Navigation Arrows",
+                                                    "ページ送りボタン",
+                                                )),
                                         ),
                                 )
                                 .child(nav_chips),
@@ -591,6 +724,7 @@ impl ViewRsApp {
         primary_fg: u32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let locale = self.locale();
         let switch_pill =
             |id: &'static str,
              on: bool,
@@ -641,7 +775,7 @@ impl ViewRsApp {
                         this.persist_settings();
                         cx.notify();
                     }))
-                    .child(format!("{secs}秒")),
+                    .child(locale.secs_label(secs)),
             );
         }
 
@@ -733,7 +867,7 @@ impl ViewRsApp {
                         this.persist_settings();
                         cx.notify();
                     }))
-                    .child(mode.label()),
+                    .child(mode.label(locale)),
             );
         }
 
@@ -749,7 +883,7 @@ impl ViewRsApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_muted))
-                            .child("幻灯片"),
+                            .child(locale.pick("幻灯片", "投影片", "Slideshow", "スライドショー")),
                     )
                     .child(
                         div()
@@ -781,7 +915,12 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("切换间隔"),
+                                                    .child(locale.pick(
+                                                        "切换间隔",
+                                                        "切換間隔",
+                                                        "Interval",
+                                                        "切替間隔",
+                                                    )),
                                             )
                                             .child(
                                                 div()
@@ -805,7 +944,12 @@ impl ViewRsApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_muted))
-                            .child("浏览与缩放"),
+                            .child(locale.pick(
+                                "浏览与缩放",
+                                "瀏覽與縮放",
+                                "Browsing & Zoom",
+                                "閲覧とズーム",
+                            )),
                     )
                     .child(
                         div()
@@ -839,7 +983,12 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("循环浏览"),
+                                                    .child(locale.pick(
+                                                        "循环浏览",
+                                                        "循環瀏覽",
+                                                        "Loop Navigation",
+                                                        "ループ閲覧",
+                                                    )),
                                             ),
                                     )
                                     .child(switch_pill(
@@ -848,6 +997,59 @@ impl ViewRsApp {
                                         |this, _, cx| {
                                             this.settings.loop_navigation =
                                                 !this.settings.loop_navigation;
+                                            this.persist_settings();
+                                            cx.notify();
+                                        },
+                                    )),
+                            )
+                            .child(cell_divider())
+                            .child(
+                                div()
+                                    .h(px(48.0))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                svg()
+                                                    .path("icons/maximize.svg")
+                                                    .size(px(15.0))
+                                                    .text_color(rgb(palette.text_muted)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .child(locale.pick(
+                                                        "自由拖动图片",
+                                                        "自由拖曳圖片",
+                                                        "Free Image Drag",
+                                                        "画像の自由ドラッグ",
+                                                    )),
+                                            ),
+                                    )
+                                    .child(switch_pill(
+                                        "settings-free-drag-toggle",
+                                        self.settings.free_drag_image,
+                                        |this, _, cx| {
+                                            this.settings.free_drag_image =
+                                                !this.settings.free_drag_image;
+                                            if !this.settings.free_drag_image
+                                                && let Some(image) = this.current_image.as_ref()
+                                            {
+                                                this.viewport.clamp_pan(
+                                                    image.orig_width as f32,
+                                                    image.orig_height as f32,
+                                                    this.viewport_size.0,
+                                                    this.viewport_size.1,
+                                                );
+                                            }
                                             this.persist_settings();
                                             cx.notify();
                                         },
@@ -877,7 +1079,12 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("鼠标滚轮"),
+                                                    .child(locale.pick(
+                                                        "鼠标滚轮",
+                                                        "滑鼠滾輪",
+                                                        "Mouse Wheel",
+                                                        "マウスホイール",
+                                                    )),
                                             ),
                                     )
                                     .child({
@@ -923,7 +1130,7 @@ impl ViewRsApp {
                                                         this.persist_settings();
                                                         cx.notify();
                                                     }))
-                                                    .child(act.label()),
+                                                    .child(act.label(locale)),
                                             );
                                         }
                                         wheel_chips
@@ -953,7 +1160,12 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("缩放幅度"),
+                                                    .child(locale.pick(
+                                                        "缩放幅度",
+                                                        "縮放幅度",
+                                                        "Zoom Step",
+                                                        "ズーム刻み",
+                                                    )),
                                             ),
                                     )
                                     .child(zoom_chips),
@@ -982,7 +1194,12 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("切换动画"),
+                                                    .child(locale.pick(
+                                                        "切换动画",
+                                                        "切換動畫",
+                                                        "Transition",
+                                                        "切替アニメ",
+                                                    )),
                                             ),
                                     )
                                     .child(trans_chips),
@@ -1000,7 +1217,7 @@ impl ViewRsApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_muted))
-                            .child("动图"),
+                            .child(locale.pick("动图", "動圖", "Animation", "アニメーション")),
                     )
                     .child(
                         div()
@@ -1032,7 +1249,12 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("自动播放"),
+                                                    .child(locale.pick(
+                                                        "自动播放",
+                                                        "自動播放",
+                                                        "Auto-Play",
+                                                        "自動再生",
+                                                    )),
                                             ),
                                     )
                                     .child(switch_pill(
@@ -1059,7 +1281,7 @@ impl ViewRsApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_muted))
-                            .child("编辑"),
+                            .child(locale.pick("编辑", "編輯", "Editor", "編集")),
                     )
                     .child(
                         div()
@@ -1091,7 +1313,12 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("直接覆盖原图"),
+                                                    .child(locale.pick(
+                                                        "直接覆盖原图",
+                                                        "直接覆蓋原圖",
+                                                        "Overwrite Original",
+                                                        "元画像を上書き保存",
+                                                    )),
                                             ),
                                     )
                                     .child(switch_pill(

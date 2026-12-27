@@ -247,6 +247,7 @@ pub struct ViewRsApp {
     settings: AppSettings,
     settings_tab: SettingsTab,
     load_generation: u64,
+    scan_generation: u64,
     full_res_loading_gen: Option<u64>,
     last_nav_dir: i8,
     always_on_top: bool,
@@ -366,6 +367,7 @@ impl ViewRsApp {
             settings,
             settings_tab: SettingsTab::Appearance,
             load_generation: 0,
+            scan_generation: 0,
             full_res_loading_gen: None,
             last_nav_dir: 1,
             always_on_top: false,
@@ -384,28 +386,88 @@ impl ViewRsApp {
         app
     }
 
-    /// 打开指定图片或文件夹路径。
+    /// 打开指定图片或文件夹路径（错峰异步扫描，确保数万文件超大目录也能毫秒级首图秒开）。
     ///
-    /// - 传入单张图片时：自动扫描其所在文件夹内的全部受支持图片，按自然序排列并定位到该图。
-    /// - 传入文件夹时：直接加载该文件夹内全部受支持图片并显示第 1 张。
+    /// - 传入单张图片时：主线程零等待立即解码并显示该图片，同时在后台线程异步扫描同目录全部图片并无缝补全列表与预读。
+    /// - 传入文件夹时：后台异步扫描目录（不阻塞窗口渲染），完成后自动加载第 1 张。
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         self.viewport_size = current_viewport_size(window);
-        match scanner::scan_directory(path) {
-            Ok((files, index)) => {
-                self.files = files;
-                self.current_index = index;
-                self.rotation_turns = 0;
-                self.clear_toast(cx);
-                self.mark_active();
-                self.load_current_image(true, None, cx);
-                if self.show_filmstrip {
-                    self.thumb_loader.schedule(&self.files, self.current_index);
-                }
-            }
-            Err(err) => {
-                self.show_toast(format!("扫描目录失败：{err}"), true, cx);
-            }
+        self.scan_generation = self.scan_generation.wrapping_add(1);
+        let scan_gen = self.scan_generation;
+        let target_path = path.to_path_buf();
+
+        if target_path.is_file() {
+            // 1) 零等待首帧秒开：直接加载当前打开的图片，不受目录文件数量影响。
+            self.files = vec![target_path.clone()];
+            self.current_index = 0;
+            self.rotation_turns = 0;
+            self.clear_toast(cx);
+            self.mark_active();
+            self.load_current_image(true, None, cx);
+
+            // 2) 错峰后台扫描：异步枚举并自然序排序同目录全部图片，完成后无缝补全列表。
+            let scan_task = cx
+                .background_executor()
+                .spawn(async move { scanner::scan_directory(&target_path) });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = scan_task.await;
+                let _ = this.update_in(cx, |app, window, cx| {
+                    if app.scan_generation != scan_gen {
+                        return;
+                    }
+                    match result {
+                        Ok((files, index)) if !files.is_empty() => {
+                            app.files = files;
+                            app.current_index = index;
+                            app.trigger_directional_preload();
+                            if app.show_filmstrip && app.files.len() >= 2 {
+                                app.thumb_loader.schedule(&app.files, app.current_index);
+                                app.start_thumb_watcher(window, cx);
+                            }
+                            cx.notify();
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            log::warn!("后台扫描目录失败：{err}");
+                        }
+                    }
+                });
+            })
+            .detach();
+            return;
         }
+
+        // 打开文件夹：后台异步扫描，防止超大目录卡住窗口主线程。
+        self.clear_toast(cx);
+        self.mark_active();
+        let scan_task = cx
+            .background_executor()
+            .spawn(async move { scanner::scan_directory(&target_path) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = scan_task.await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                if app.scan_generation != scan_gen {
+                    return;
+                }
+                match result {
+                    Ok((files, index)) => {
+                        app.files = files;
+                        app.current_index = index;
+                        app.rotation_turns = 0;
+                        app.load_current_image(true, None, cx);
+                        if app.show_filmstrip && app.files.len() >= 2 {
+                            app.thumb_loader.schedule(&app.files, app.current_index);
+                            app.start_thumb_watcher(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        app.show_toast(format!("扫描目录失败：{err}"), true, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     fn chrome_is_overlay(&self, is_fullscreen: bool) -> bool {
@@ -6838,6 +6900,7 @@ impl ViewRsApp {
         let assoc_tip = "设置（Ctrl+,）";
 
         let theme = self.theme;
+        #[cfg_attr(target_os = "macos", allow(unused_mut))]
         let mut bar = div()
             .flex()
             .items_center()

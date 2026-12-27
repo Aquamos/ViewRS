@@ -21,7 +21,7 @@ fn main() {
             let mut res = winresource::WindowsResource::new();
             res.set_icon("assets/icon.ico");
             res.set("ProductName", "ViewRS");
-            res.set("FileDescription", "ViewRS Minimalist Image Viewer");
+            res.set("FileDescription", "ViewRS Image Viewer");
             if let Err(err) = res.compile() {
                 println!("cargo:warning=嵌入 Windows 应用图标失败：{err}");
             }

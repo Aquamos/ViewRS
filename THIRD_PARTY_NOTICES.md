@@ -1,6 +1,6 @@
 # 第三方开源组件与参考项目声明
 
-ViewRS 自身源码使用 `MITNC-1.0`（`LicenseRef-MITNC-1.0`，见根目录 `LICENSE`）。  
+ViewRS 自身源码使用 **MIT License**（见根目录 `LICENSE`）。  
 **本声明不改变任何上游依赖或参考项目的原始开源协议**，各依赖库仍完全受其各自许可证约束。
 
 ## 直接 Rust 依赖

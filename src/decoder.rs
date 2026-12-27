@@ -312,8 +312,122 @@ fn decode_file_with_limit(
 
     match ext.as_str() {
         "svg" | "svgz" => decode_svg(path),
-        "jxl" => decode_jxl(path, proxy_max_edge),
+        "jxl" => match decode_jxl(path, proxy_max_edge) {
+            Ok(img) => Ok(img),
+            Err(jxl_err) => {
+                // 部分文件后缀为 `.jxl` 但实际内容为 JPG/PNG/WebP；尝试按真实文件头回退解码。
+                decode_raster(path, &ext, proxy_max_edge).or(Err(jxl_err))
+            }
+        },
         _ => decode_raster(path, &ext, proxy_max_edge),
+    }
+}
+
+/// 放宽超高分辨率原图（如航拍/地图）的解码内存与尺寸限制，避免默认 512 MiB 上限误报失败。
+fn high_res_decode_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(65_536);
+    limits.max_image_height = Some(65_536);
+    limits.max_alloc = Some(2 * 1024 * 1024 * 1024);
+    limits
+}
+
+fn try_decode_ico_embedded_png(raw_bytes: &[u8]) -> Option<DynamicImage> {
+    if raw_bytes.len() < 6 {
+        return None;
+    }
+    let reserved = u16::from_le_bytes([raw_bytes[0], raw_bytes[1]]);
+    let ico_type = u16::from_le_bytes([raw_bytes[2], raw_bytes[3]]);
+    let count = usize::from(u16::from_le_bytes([raw_bytes[4], raw_bytes[5]]));
+    if reserved != 0 || (ico_type != 1 && ico_type != 2) || count == 0 {
+        return None;
+    }
+
+    const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    let mut best: Option<(u64, usize, &[u8])> = None;
+
+    for i in 0..count {
+        let base = 6usize.checked_add(i.checked_mul(16)?)?;
+        let entry = raw_bytes.get(base..base.checked_add(16)?)?;
+        let w = if entry[0] == 0 {
+            256u64
+        } else {
+            u64::from(entry[0])
+        };
+        let h = if entry[1] == 0 {
+            256u64
+        } else {
+            u64::from(entry[1])
+        };
+        let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+        let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+        let Some(end) = offset.checked_add(size) else {
+            continue;
+        };
+        let Some(payload) = raw_bytes.get(offset..end) else {
+            continue;
+        };
+        if !payload.starts_with(PNG_MAGIC) {
+            continue;
+        }
+        let area = w.saturating_mul(h);
+        let replace = match best {
+            None => true,
+            Some((best_area, best_size, _)) => {
+                area > best_area || (area == best_area && size > best_size)
+            }
+        };
+        if replace {
+            best = Some((area, size, payload));
+        }
+    }
+
+    let (_, _, png_slice) = best?;
+    let mut reader = image::ImageReader::with_format(Cursor::new(png_slice), ImageFormat::Png);
+    reader.limits(high_res_decode_limits());
+    reader.decode().ok()
+}
+
+fn decode_dynamic_from_bytes(
+    raw_bytes: &[u8],
+    guessed: Option<ImageFormat>,
+    ext: &str,
+) -> Result<DynamicImage, DecodeError> {
+    let ext_fmt = ImageFormat::from_extension(ext);
+    let primary = guessed.or(ext_fmt);
+    let primary_res = match primary {
+        Some(fmt) => {
+            let mut reader = image::ImageReader::with_format(Cursor::new(raw_bytes), fmt);
+            reader.limits(high_res_decode_limits());
+            reader.decode()
+        }
+        None => {
+            let mut reader =
+                image::ImageReader::new(Cursor::new(raw_bytes)).with_guessed_format()?;
+            reader.limits(high_res_decode_limits());
+            reader.decode()
+        }
+    };
+    match primary_res {
+        Ok(img) => Ok(img),
+        Err(primary_err) => {
+            if (primary == Some(ImageFormat::Ico) || ext_fmt == Some(ImageFormat::Ico))
+                && let Some(img) = try_decode_ico_embedded_png(raw_bytes)
+            {
+                return Ok(img);
+            }
+            if let Some(fallback_fmt) = ext_fmt
+                && primary != Some(fallback_fmt)
+            {
+                let mut reader =
+                    image::ImageReader::with_format(Cursor::new(raw_bytes), fallback_fmt);
+                reader.limits(high_res_decode_limits());
+                if let Ok(img) = reader.decode() {
+                    return Ok(img);
+                }
+            }
+            Err(primary_err.into())
+        }
     }
 }
 
@@ -346,10 +460,7 @@ fn decode_raster(
         1
     };
 
-    let decoded = match guessed {
-        Some(fmt) => image::load_from_memory_with_format(&raw_bytes, fmt)?,
-        None => image::load_from_memory(&raw_bytes)?,
-    };
+    let decoded = decode_dynamic_from_bytes(&raw_bytes, guessed, ext)?;
     drop(raw_bytes);
 
     let format_label = match (guessed, ext) {
@@ -492,17 +603,31 @@ pub fn normalize_frame_delay(delay_ms: u64) -> Duration {
     }
 }
 
+/// 懒加载并全局缓存系统字体库，使 SVG `<text>` 节点可正常渲染中英文字体，且不影响普通图片启动速度。
+#[cfg(feature = "svg")]
+fn svg_system_fontdb() -> Arc<resvg::usvg::fontdb::Database> {
+    static FONTDB: std::sync::OnceLock<Arc<resvg::usvg::fontdb::Database>> =
+        std::sync::OnceLock::new();
+    Arc::clone(FONTDB.get_or_init(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
+        db.load_system_fonts();
+        Arc::new(db)
+    }))
+}
+
 #[cfg(feature = "svg")]
 fn decode_svg(path: &Path) -> Result<DecodedImage, DecodeError> {
     use resvg::tiny_skia::Pixmap;
     use resvg::usvg::{Options, Transform, Tree};
 
     let svg_data = fs::read(path)?;
-    let tree = Tree::from_data(&svg_data, &Options::default()).map_err(|err| {
-        DecodeError::OptionalDecoder {
-            format: "SVG",
-            message: err.to_string(),
-        }
+    let opt = Options {
+        fontdb: svg_system_fontdb(),
+        ..Options::default()
+    };
+    let tree = Tree::from_data(&svg_data, &opt).map_err(|err| DecodeError::OptionalDecoder {
+        format: "SVG",
+        message: err.to_string(),
     })?;
 
     let size = tree.size().to_int_size();
@@ -694,7 +819,8 @@ pub fn decode_thumbnail_file(path: &Path, max_edge: u32) -> Result<Arc<RenderIma
         .unwrap_or_default();
     if ext == "gif" || ext == "webp" {
         let raw_bytes = fs::read(path)?;
-        let decoded = image::load_from_memory(&raw_bytes)?;
+        let guessed = image::guess_format(&raw_bytes).ok();
+        let decoded = decode_dynamic_from_bytes(&raw_bytes, guessed, &ext)?;
         let rgba = decoded.into_rgba8();
         return Ok(build_thumbnail_render_image(&rgba, max_edge));
     }
@@ -903,19 +1029,34 @@ mod tests {
 
     #[cfg(feature = "svg")]
     #[test]
-    fn decodes_svg_bytes_when_feature_enabled() {
+    fn decodes_svg_bytes_with_text_when_feature_enabled() {
         let dir = std::env::temp_dir().join(format!("viewrs-svg-test-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let svg_path = dir.join("sample.svg");
         fs::write(
             &svg_path,
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"><rect width="8" height="6" fill="#1a73e8"/></svg>"##,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="32"><rect width="80" height="32" fill="#ffffff"/><text x="8" y="22" font-size="14" fill="#000000">ViewRS</text></svg>"##,
         )
         .expect("write svg");
         let img = decode_file(&svg_path).expect("decode svg");
         let _ = fs::remove_dir_all(&dir);
-        assert_eq!((img.width, img.height), (8, 6));
+        assert_eq!((img.width, img.height), (80, 32));
         assert_eq!(img.format_label, "SVG");
+    }
+
+    #[cfg(feature = "jxl")]
+    #[test]
+    fn misnamed_jxl_falls_back_to_raster_decoder() {
+        let dir = std::env::temp_dir().join(format!("viewrs-jxl-fb-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let fake_jxl = dir.join("fake.jxl");
+        let png = RgbaImage::from_pixel(12, 8, image::Rgba([20, 120, 220, 255]));
+        png.save_with_format(&fake_jxl, ImageFormat::Png)
+            .expect("write png with .jxl ext");
+        let img = decode_file(&fake_jxl).expect("fallback decode misnamed jxl");
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!((img.width, img.height), (12, 8));
+        assert_eq!(img.format_label, "PNG");
     }
 
     #[test]
@@ -931,5 +1072,52 @@ mod tests {
 
         let rotated = apply_exif_orientation_rgb(resized, 6);
         assert_eq!((rotated.width(), rotated.height()), (8, 16));
+    }
+
+    #[test]
+    fn decodes_ico_with_embedded_rgb_png() {
+        let rgb = RgbImage::from_pixel(32, 32, image::Rgb([40, 140, 230]));
+        let mut png_bytes = Vec::new();
+        DynamicImage::ImageRgb8(rgb)
+            .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .expect("encode rgb png");
+
+        // 构造标准 ICONDIR (6B) + ICONDIRENTRY (16B) + 内嵌 RGB PNG
+        let mut ico = Vec::with_capacity(22 + png_bytes.len());
+        ico.extend_from_slice(&0u16.to_le_bytes()); // reserved
+        ico.extend_from_slice(&1u16.to_le_bytes()); // type = ICO
+        ico.extend_from_slice(&1u16.to_le_bytes()); // count = 1
+        ico.push(32); // width
+        ico.push(32); // height
+        ico.push(0); // color count
+        ico.push(0); // reserved
+        ico.extend_from_slice(&1u16.to_le_bytes()); // planes
+        ico.extend_from_slice(&24u16.to_le_bytes()); // bit count
+        ico.extend_from_slice(&(png_bytes.len() as u32).to_le_bytes()); // bytes in res
+        ico.extend_from_slice(&22u32.to_le_bytes()); // offset
+        ico.extend_from_slice(&png_bytes);
+
+        let dir = std::env::temp_dir().join(format!("viewrs-ico-rgb-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("rgb.ico");
+        fs::write(&path, &ico).expect("write ico");
+        let img = decode_file(&path).expect("decode ico with embedded rgb png");
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!((img.orig_width, img.orig_height), (32, 32));
+        assert_eq!(img.format_label, "ICO");
+    }
+
+    #[test]
+    fn decodes_headerless_tga_by_extension() {
+        let dir = std::env::temp_dir().join(format!("viewrs-tga-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("sample.tga");
+        let rgba = RgbaImage::from_pixel(16, 12, image::Rgba([200, 80, 40, 255]));
+        rgba.save_with_format(&path, ImageFormat::Tga)
+            .expect("write tga");
+        let img = decode_file(&path).expect("decode headerless tga");
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!((img.orig_width, img.orig_height), (16, 12));
+        assert_eq!(img.format_label, "TGA");
     }
 }

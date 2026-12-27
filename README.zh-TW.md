@@ -19,7 +19,7 @@
     <img src="https://img.shields.io/badge/GPUI-0.3.0-1A73E8" alt="GPUI 0.3.0" />
     <img src="https://img.shields.io/badge/unsafe-0-2E7D32" alt="Zero Unsafe" />
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platforms" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-green" alt="License MITNC-1.0" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT" /></a>
   </p>
 
   <p>
@@ -134,4 +134,4 @@ cargo build --release --features avif
 ## 相關文件與授權
 
 - [更新日誌](CHANGELOG.md) · [測試指南](TESTING.md) · [貢獻指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [行為準則](CODE_OF_CONDUCT.md) · [第三方聲明](THIRD_PARTY_NOTICES.md)
-- 原創原始碼採用 **`MITNC-1.0`（SPDX: `LicenseRef-MITNC-1.0`）**，詳見 [`LICENSE`](LICENSE)。
+- 原創原始碼採用 **MIT License**，詳見 [`LICENSE`](LICENSE)。

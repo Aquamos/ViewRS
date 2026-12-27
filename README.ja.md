@@ -19,7 +19,7 @@
     <img src="https://img.shields.io/badge/GPUI-0.3.0-1A73E8" alt="GPUI 0.3.0" />
     <img src="https://img.shields.io/badge/unsafe-0-2E7D32" alt="Zero Unsafe" />
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platforms" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-green" alt="License MITNC-1.0" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT" /></a>
   </p>
 </div>
 
@@ -149,4 +149,4 @@ Linux（Ubuntu / Debian）の事前パッケージは [`README.en.md`](README.en
 
 ## ライセンス
 
-- オリジナルソースコードは **`MITNC-1.0`（SPDX: `LicenseRef-MITNC-1.0`）** です。詳細は [`LICENSE`](LICENSE) を参照してください。
+- オリジナルソースコードは **MIT License** です。詳細は [`LICENSE`](LICENSE) を参照してください。

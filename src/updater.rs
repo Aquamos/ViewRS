@@ -22,6 +22,8 @@ pub const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/pandaJS404/ViewRS/releases/latest";
 /// 最新 Release 网页地址。
 pub const RELEASES_PAGE: &str = "https://github.com/pandaJS404/ViewRS/releases/latest";
+/// GitHub Issues 问题反馈页面地址。
+pub const ISSUES_PAGE: &str = "https://github.com/pandaJS404/ViewRS/issues";
 /// 当前编译版本号（来自 `Cargo.toml`）。
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 

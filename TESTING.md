@@ -60,8 +60,8 @@ Select-String -Path "src\*.rs" -Pattern "unwrap\("
 | `src/assets.rs` | - `ICON_ENTRIES` 通过 `include_bytes!` 内嵌全部 **25** 个 Lucide 24×24 SVG 与 `("app-icon.png", include_bytes!("../assets/icon.png"))`。 |
 | `packaging/windows/ViewRS.iss` | - 固定 `PrivilegesRequired=lowest`（**禁止**加回 `PrivilegesRequiredOverridesAllowed=dialog`），与 `ViewRS.wxs`（`InstallScope="perUser"`）保持一致，防止出现管理员/当前用户双份安装。 |
 | `build.rs` | - 仅在 `cfg(windows)` 构建时调用 `winresource` 将 `assets/icon.ico`（七帧 32-bit 透明底）嵌入 `viewrs.exe`。 |
-| `Cargo.toml` | - `gpui = "=0.3.0"` 与 `gpui_platform = "=0.3.0"` 精确锁定版本；`default = ["svg", "jxl"]`。<br>- 按 **MITNC-1.0** 规范仅填写 `license-file = "LICENSE"`，**不填写** `license` 字段。 |
-| `LICENSE` | - 推送公开仓库前核对是否为 MITNC-1.0 官方原文完整拷贝（无擅自删改段落）。 |
+| `Cargo.toml` | - `gpui = "=0.3.0"` 与 `gpui_platform = "=0.3.0"` 精确锁定版本；`default = ["svg", "jxl"]`。<br>- `license = "MIT"` 与根目录 `LICENSE` 保持一致。 |
+| `LICENSE` | - 标准 OSI **MIT License** 原文。 |
 
 ---
 
@@ -116,6 +116,6 @@ start explorer.exe
 
 ## 5. 推送 GitHub 前核对
 
-- [ ] **核对 `LICENSE`**：确认根目录 `LICENSE` 为 **MITNC-1.0** 官方原文，`Cargo.toml` 保留 `license-file = "LICENSE"` 且未误加 `license = "..."`。
+- [ ] **核对 `LICENSE`**：确认根目录 `LICENSE` 为标准 **MIT License**，`Cargo.toml` 为 `license = "MIT"`。
 - [ ] **核对打包产物**：确认未将 `target/`、临时截图或旧版 `.zip` 提交进仓库（检查 `.gitignore`）。
 - [ ] **Release 体积优化提示**：`Cargo.toml` 的 `[profile.release]` 已默认启用 `opt-level = 3`、`lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`、`panic = "abort"`；如追求极致小体积（会略微拉长编译时间），可按需将 `lto = "thin"` 调整为 `lto = "fat"` 或把 `opt-level` 改为 `"z"`。另外 `assets/icon.png` 当前为 512×512（约 154 KB），如需进一步减小 `.exe` 体积，可单独导出 64×64 或 128×128 版供顶栏 `app-logo` 内嵌使用，而保留 `assets/icon.ico` 七帧供 Windows 外壳图标。

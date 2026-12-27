@@ -14,10 +14,14 @@ use std::time::Duration;
 pub const SLIDESHOW_INTERVAL_OPTIONS: &[u64] = &[1, 2, 3, 5, 8, 10];
 /// 可选的滚轮缩放步进百分比（`12` 表示每次 `1.12×`）。
 pub const WHEEL_ZOOM_OPTIONS: &[u8] = &[10, 12, 20, 25];
-/// 可选的全屏顶/底栏自动隐藏延迟（秒，`0` 表示全屏常驻不隐藏）。
-pub const FULLSCREEN_HIDE_OPTIONS: &[u64] = &[2, 3, 5, 0];
-/// 可选的主界面左右切换按钮自动隐藏延迟（秒，`0` 表示常驻不隐藏）。
-pub const NAV_BUTTONS_HIDE_OPTIONS: &[u64] = &[2, 3, 5, 0];
+/// 工具栏「不显示」哨兵值（持久化为 `toolbar_hide_secs=off`）。
+pub const TOOLBAR_HIDE_OFF: u64 = u64::MAX;
+/// 可选的工具栏显示策略（窗口与全屏统一生效：`TOOLBAR_HIDE_OFF` 表示不显示，`0` 表示常驻）。
+pub const TOOLBAR_HIDE_OPTIONS: &[u64] = &[TOOLBAR_HIDE_OFF, 2, 3, 5, 0];
+/// 左右切换按钮「不显示」哨兵值（持久化为 `nav_buttons_hide_secs=off`）。
+pub const NAV_BUTTONS_OFF: u64 = u64::MAX;
+/// 可选的左右切换按钮显示策略（窗口与全屏统一生效：`NAV_BUTTONS_OFF` 表示不显示，`0` 表示常驻）。
+pub const NAV_BUTTONS_HIDE_OPTIONS: &[u64] = &[NAV_BUTTONS_OFF, 2, 3, 5, 0];
 
 /// 切图过渡动画模式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,6 +35,102 @@ pub enum TransitionMode {
     Slide,
     /// 轻微缩放 + 淡入。
     Zoom,
+}
+
+/// 鼠标滚轮默认行为模式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WheelAction {
+    /// 滚轮缩放，按住 Ctrl/Cmd + 滚轮切图（默认）。
+    #[default]
+    Zoom,
+    /// 滚轮切图，按住 Ctrl/Cmd + 滚轮缩放。
+    Navigate,
+}
+
+impl WheelAction {
+    /// 全部滚轮行为选项。
+    pub const ALL: &'static [Self] = &[Self::Zoom, Self::Navigate];
+
+    /// 面向界面的中文短标签（同时标明按住 Ctrl / ⌘ 时的互补行为）。
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            match self {
+                Self::Zoom => "缩放 · ⌘ 切图",
+                Self::Navigate => "切图 · ⌘ 缩放",
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            match self {
+                Self::Zoom => "缩放 · Ctrl 切图",
+                Self::Navigate => "切图 · Ctrl 缩放",
+            }
+        }
+    }
+
+    /// 持久化到 `settings.ini` 的短键名。
+    #[must_use]
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Zoom => "zoom",
+            Self::Navigate => "navigate",
+        }
+    }
+
+    /// 从配置键名解析滚轮行为。
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "zoom" => Some(Self::Zoom),
+            "navigate" => Some(Self::Navigate),
+            _ => None,
+        }
+    }
+}
+
+/// 操作工具栏位置。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolbarPosition {
+    /// 集成在顶部标题栏右侧（默认）。
+    #[default]
+    Top,
+    /// 移至窗口底部独立工具栏，顶栏仅保留标题与窗口控制。
+    Bottom,
+}
+
+impl ToolbarPosition {
+    /// 全部工具栏位置选项。
+    pub const ALL: &'static [Self] = &[Self::Top, Self::Bottom];
+
+    /// 面向界面的中文短标签。
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Top => "顶部",
+            Self::Bottom => "底部",
+        }
+    }
+
+    /// 持久化到 `settings.ini` 的短键名。
+    #[must_use]
+    pub const fn as_key(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    /// 从配置键名解析工具栏位置。
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "top" => Some(Self::Top),
+            "bottom" => Some(Self::Bottom),
+            _ => None,
+        }
+    }
 }
 
 impl TransitionMode {
@@ -85,14 +185,18 @@ pub struct AppSettings {
     pub wheel_zoom_percent: u8,
     /// 打开 GIF / WebP 动图时是否自动播放。
     pub anim_auto_play: bool,
-    /// 全屏模式下鼠标静置自动隐藏顶/底栏的秒数（`0` 表示常驻）。
-    pub fullscreen_hide_secs: u64,
+    /// 顶/底工具栏自动隐藏延迟（窗口与全屏统一：`0` 表示常驻，`TOOLBAR_HIDE_OFF` 表示不显示）。
+    pub toolbar_hide_secs: u64,
     /// 裁剪/编辑点击「保存」时是否直接覆盖原图（默认 `false`，在原路径另存副本）。
     pub editor_overwrite_original: bool,
-    /// 主界面左右切换按钮鼠标静置自动隐藏的秒数（`0` 表示常驻）。
+    /// 左右切换按钮鼠标静置自动隐藏的秒数（`0` 表示常驻，`NAV_BUTTONS_OFF` 表示不显示）。
     pub nav_buttons_hide_secs: u64,
     /// 切换图片时的过渡动画模式。
     pub transition_mode: TransitionMode,
+    /// 鼠标滚轮默认行为（缩放 / 切图）。
+    pub wheel_action: WheelAction,
+    /// 操作工具栏位置（顶部 / 底部）。
+    pub toolbar_position: ToolbarPosition,
     /// 启动后延迟 1 分钟静默自动检查更新。
     pub auto_check_updates: bool,
 }
@@ -107,10 +211,12 @@ impl Default for AppSettings {
             loop_navigation: true,
             wheel_zoom_percent: 12,
             anim_auto_play: true,
-            fullscreen_hide_secs: 3,
+            toolbar_hide_secs: 0,
             editor_overwrite_original: false,
             nav_buttons_hide_secs: 3,
             transition_mode: TransitionMode::Fade,
+            wheel_action: WheelAction::Zoom,
+            toolbar_position: ToolbarPosition::Top,
             auto_check_updates: true,
         }
     }
@@ -129,20 +235,32 @@ impl AppSettings {
         Duration::from_secs(self.slideshow_interval_secs.clamp(1, 60))
     }
 
-    /// 返回全屏自动隐藏超时；返回 `None` 表示全屏常驻不隐藏。
+    /// 返回工具栏是否已设为完全不显示。
     #[must_use]
-    pub fn fullscreen_hide_timeout(self) -> Option<Duration> {
-        if self.fullscreen_hide_secs == 0 {
+    pub const fn toolbar_disabled(self) -> bool {
+        self.toolbar_hide_secs == TOOLBAR_HIDE_OFF
+    }
+
+    /// 返回工具栏自动隐藏超时；返回 `None` 表示常驻或已关闭显示。
+    #[must_use]
+    pub fn toolbar_hide_timeout(self) -> Option<Duration> {
+        if self.toolbar_hide_secs == 0 || self.toolbar_disabled() {
             None
         } else {
-            Some(Duration::from_secs(self.fullscreen_hide_secs.clamp(1, 30)))
+            Some(Duration::from_secs(self.toolbar_hide_secs.clamp(1, 30)))
         }
     }
 
-    /// 返回左右切换按钮自动隐藏超时；返回 `None` 表示常驻不隐藏。
+    /// 返回左右切换按钮是否已设为完全不显示。
+    #[must_use]
+    pub const fn nav_buttons_disabled(self) -> bool {
+        self.nav_buttons_hide_secs == NAV_BUTTONS_OFF
+    }
+
+    /// 返回左右切换按钮自动隐藏超时；返回 `None` 表示常驻不隐藏或已关闭显示。
     #[must_use]
     pub fn nav_buttons_hide_timeout(self) -> Option<Duration> {
-        if self.nav_buttons_hide_secs == 0 {
+        if self.nav_buttons_hide_secs == 0 || self.nav_buttons_disabled() {
             None
         } else {
             Some(Duration::from_secs(self.nav_buttons_hide_secs.clamp(1, 30)))
@@ -152,6 +270,16 @@ impl AppSettings {
     /// 序列化为简洁易读的 `key=value` 文本。
     #[must_use]
     pub fn to_ini(self) -> String {
+        let toolbar_hide = if self.toolbar_disabled() {
+            "off".to_owned()
+        } else {
+            self.toolbar_hide_secs.to_string()
+        };
+        let nav_hide = if self.nav_buttons_disabled() {
+            "off".to_owned()
+        } else {
+            self.nav_buttons_hide_secs.to_string()
+        };
         format!(
             "# ViewRS User Settings\n\
              dark_theme={}\n\
@@ -161,10 +289,12 @@ impl AppSettings {
              loop_navigation={}\n\
              wheel_zoom_percent={}\n\
              anim_auto_play={}\n\
-             fullscreen_hide_secs={}\n\
+             toolbar_hide_secs={}\n\
              editor_overwrite_original={}\n\
              nav_buttons_hide_secs={}\n\
              transition_mode={}\n\
+             wheel_action={}\n\
+             toolbar_position={}\n\
              auto_check_updates={}\n",
             self.dark_theme,
             self.show_checkerboard,
@@ -173,10 +303,12 @@ impl AppSettings {
             self.loop_navigation,
             self.wheel_zoom_percent,
             self.anim_auto_play,
-            self.fullscreen_hide_secs,
+            toolbar_hide,
             self.editor_overwrite_original,
-            self.nav_buttons_hide_secs,
+            nav_hide,
             self.transition_mode.as_key(),
+            self.wheel_action.as_key(),
+            self.toolbar_position.as_key(),
             self.auto_check_updates,
         )
     }
@@ -185,6 +317,7 @@ impl AppSettings {
     #[must_use]
     pub fn from_ini(content: &str) -> Self {
         let mut s = Self::default();
+        let mut explicit_toolbar_hide = false;
         for raw_line in content.lines() {
             let line = raw_line.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -231,9 +364,17 @@ impl AppSettings {
                         s.anim_auto_play = b;
                     }
                 }
-                "fullscreen_hide_secs" => {
-                    if let Ok(n) = val.parse::<u64>() {
-                        s.fullscreen_hide_secs = if n == 0 { 0 } else { n.clamp(1, 30) };
+                "toolbar_hide_secs" => {
+                    explicit_toolbar_hide = true;
+                    if val.eq_ignore_ascii_case("off") {
+                        s.toolbar_hide_secs = TOOLBAR_HIDE_OFF;
+                    } else if let Ok(n) = val.parse::<u64>() {
+                        s.toolbar_hide_secs = if n == 0 { 0 } else { n.clamp(1, 30) };
+                    }
+                }
+                "fullscreen_hide_all" => {
+                    if !explicit_toolbar_hide && val.parse::<bool>() == Ok(true) {
+                        s.toolbar_hide_secs = TOOLBAR_HIDE_OFF;
                     }
                 }
                 "editor_overwrite_original" => {
@@ -242,13 +383,25 @@ impl AppSettings {
                     }
                 }
                 "nav_buttons_hide_secs" => {
-                    if let Ok(n) = val.parse::<u64>() {
+                    if val.eq_ignore_ascii_case("off") {
+                        s.nav_buttons_hide_secs = NAV_BUTTONS_OFF;
+                    } else if let Ok(n) = val.parse::<u64>() {
                         s.nav_buttons_hide_secs = if n == 0 { 0 } else { n.clamp(1, 30) };
                     }
                 }
                 "transition_mode" => {
                     if let Some(m) = TransitionMode::from_key(val) {
                         s.transition_mode = m;
+                    }
+                }
+                "wheel_action" => {
+                    if let Some(a) = WheelAction::from_key(val) {
+                        s.wheel_action = a;
+                    }
+                }
+                "toolbar_position" => {
+                    if let Some(p) = ToolbarPosition::from_key(val) {
+                        s.toolbar_position = p;
                     }
                 }
                 "auto_check_updates" => {
@@ -332,17 +485,45 @@ mod tests {
             loop_navigation: false,
             wheel_zoom_percent: 20,
             anim_auto_play: false,
-            fullscreen_hide_secs: 0,
+            toolbar_hide_secs: 3,
             editor_overwrite_original: true,
             nav_buttons_hide_secs: 5,
             transition_mode: TransitionMode::Slide,
+            wheel_action: WheelAction::Navigate,
+            toolbar_position: ToolbarPosition::Bottom,
             auto_check_updates: false,
         };
         let ini = custom.to_ini();
         let parsed = AppSettings::from_ini(&ini);
         assert_eq!(parsed, custom);
-        assert!(parsed.fullscreen_hide_timeout().is_none());
+        assert_eq!(parsed.toolbar_hide_timeout(), Some(Duration::from_secs(3)));
         assert!((parsed.wheel_zoom_factor() - 1.20).abs() < 1e-5);
+    }
+
+    #[test]
+    fn toolbar_hide_off_roundtrips_via_ini() {
+        let s = AppSettings {
+            toolbar_hide_secs: TOOLBAR_HIDE_OFF,
+            ..AppSettings::default()
+        };
+        let ini = s.to_ini();
+        assert!(ini.contains("toolbar_hide_secs=off\n"));
+        let parsed = AppSettings::from_ini(&ini);
+        assert!(parsed.toolbar_disabled());
+        assert!(parsed.toolbar_hide_timeout().is_none());
+    }
+
+    #[test]
+    fn nav_buttons_off_roundtrips_via_ini() {
+        let s = AppSettings {
+            nav_buttons_hide_secs: NAV_BUTTONS_OFF,
+            ..AppSettings::default()
+        };
+        let ini = s.to_ini();
+        assert!(ini.contains("nav_buttons_hide_secs=off\n"));
+        let parsed = AppSettings::from_ini(&ini);
+        assert!(parsed.nav_buttons_disabled());
+        assert!(parsed.nav_buttons_hide_timeout().is_none());
     }
 
     #[test]

@@ -19,7 +19,7 @@
     <img src="https://img.shields.io/badge/GPUI-0.3.0-1A73E8" alt="GPUI 0.3.0" />
     <img src="https://img.shields.io/badge/unsafe-0-2E7D32" alt="Zero Unsafe" />
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platforms" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-green" alt="License MITNC-1.0" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT" /></a>
   </p>
 
   <p>
@@ -281,5 +281,5 @@ start explorer.exe
 
 ## License
 
-- Original source code is licensed under **`MITNC-1.0` (`LicenseRef-MITNC-1.0`)**. See [`LICENSE`](LICENSE).
+- Original source code is licensed under the **MIT License**. See [`LICENSE`](LICENSE).
 - Upstream dependency licenses and clean-room references are documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -18,16 +18,17 @@ use gpui::{
     AnyElement, AnyView, App, AppContext, Bounds, Context, Div, ElementId, ElementInputHandler,
     EntityInputHandler, ExternalPaths, FocusHandle, Focusable, FontWeight, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent,
+    ParentElement, PinchEvent, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent,
     StatefulInteractiveElement, Styled, UTF16Selection, Window, WindowControlArea,
     canvas as gpui_canvas, div, img, px, rgb, svg,
 };
 
 use crate::actions::{
     ActualSize, CopyImage, Escape, FirstImage, FitWindow, LastImage, NextImage, OpenAssociations,
-    OpenEditor, OpenExport, OpenFile, OpenFolder, PrevImage, PrintImage, RotateCcw, RotateCw,
-    ToggleAnimation, ToggleCheckerboard, ToggleFilmstrip, ToggleFitOrActual, ToggleFullscreen,
-    ToggleInfo, ToggleSlideshow, ToggleTheme, TrashImage, ZoomIn, ZoomOut,
+    OpenEditor, OpenExport, OpenFile, OpenFolder, PrevImage, PrintImage, RenameFile, RotateCcw,
+    RotateCw, ToggleAlwaysOnTop, ToggleAnimation, ToggleCheckerboard, ToggleFilmstrip,
+    ToggleFitOrActual, ToggleFramelessFit, ToggleFullscreen, ToggleInfo, ToggleSlideshow,
+    ToggleTheme, TrashImage, ZoomIn, ZoomOut,
 };
 use crate::associations::{self, ExtensionStatus};
 use crate::cache::{ImageCache, Preloader, THUMBNAIL_MAX_EDGE, ThumbnailCache, ThumbnailLoader};
@@ -39,11 +40,12 @@ use crate::metadata::{ImageMetadata, open_map_url};
 use crate::print;
 use crate::scanner;
 use crate::settings::{
-    self, AppSettings, FULLSCREEN_HIDE_OPTIONS, NAV_BUTTONS_HIDE_OPTIONS,
-    SLIDESHOW_INTERVAL_OPTIONS, TransitionMode, WHEEL_ZOOM_OPTIONS,
+    self, AppSettings, NAV_BUTTONS_HIDE_OPTIONS, NAV_BUTTONS_OFF, SLIDESHOW_INTERVAL_OPTIONS,
+    TOOLBAR_HIDE_OFF, TOOLBAR_HIDE_OPTIONS, ToolbarPosition, TransitionMode, WHEEL_ZOOM_OPTIONS,
+    WheelAction,
 };
 use crate::updater::{self, UpdateInfo};
-use crate::viewer::{Viewport, ZOOM_STEP};
+use crate::viewer::{FitMode, Viewport, ZOOM_STEP};
 
 /// 返回指定切图过渡模式的动画时长（毫秒）。
 fn transition_duration_ms(mode: TransitionMode) -> f32 {
@@ -64,6 +66,8 @@ struct TransitionPrev {
     pan_y: f32,
     frame_id_seed: usize,
 }
+/// 顶部一体化标题/工具栏高度（对齐 Windows 11 / macOS 系统标题栏）。
+const TOP_BAR_HEIGHT: f32 = 40.0;
 /// 普通提示自动消失时长。
 const TOAST_INFO_DURATION: Duration = Duration::from_millis(2800);
 /// 错误提示自动消失时长。
@@ -160,6 +164,7 @@ pub struct ViewRsApp {
     current_index: usize,
     rotation_turns: u8,
     current_image: Option<Arc<DecodedImage>>,
+    load_error: Option<String>,
     metadata: Option<ImageMetadata>,
     cache: ImageCache,
     preloader: Preloader,
@@ -175,6 +180,10 @@ pub struct ViewRsApp {
     slideshow_active: bool,
     slideshow_generation: u64,
     chrome_visible: bool,
+    chrome_hide_timer_active: bool,
+    frameless_fit_mode: bool,
+    pre_frameless_size: Option<(f32, f32)>,
+    pending_frameless_resize: bool,
     nav_buttons_visible: bool,
     nav_hide_timer_active: bool,
     transition_pending: bool,
@@ -200,7 +209,6 @@ pub struct ViewRsApp {
     anim_frame_idx: usize,
     anim_generation: u64,
     available_update: Option<UpdateInfo>,
-    show_update_dialog: bool,
     update_checking: bool,
     update_downloading: bool,
     update_progress: Option<Arc<updater::DownloadProgress>>,
@@ -241,6 +249,8 @@ pub struct ViewRsApp {
     load_generation: u64,
     full_res_loading_gen: Option<u64>,
     last_nav_dir: i8,
+    always_on_top: bool,
+    wheel_flip_accum: f32,
 }
 
 impl Focusable for ViewRsApp {
@@ -273,6 +283,7 @@ impl ViewRsApp {
             current_index: 0,
             rotation_turns: 0,
             current_image: None,
+            load_error: None,
             metadata: None,
             cache,
             preloader,
@@ -287,7 +298,11 @@ impl ViewRsApp {
             show_filmstrip: settings.show_filmstrip,
             slideshow_active: false,
             slideshow_generation: 0,
-            chrome_visible: true,
+            chrome_visible: !settings.toolbar_disabled(),
+            chrome_hide_timer_active: false,
+            frameless_fit_mode: false,
+            pre_frameless_size: None,
+            pending_frameless_resize: false,
             nav_buttons_visible: settings.nav_buttons_hide_secs == 0,
             nav_hide_timer_active: false,
             transition_pending: false,
@@ -313,7 +328,6 @@ impl ViewRsApp {
             anim_frame_idx: 0,
             anim_generation: 0,
             available_update: None,
-            show_update_dialog: false,
             update_checking: false,
             update_downloading: false,
             update_progress: None,
@@ -354,6 +368,8 @@ impl ViewRsApp {
             load_generation: 0,
             full_res_loading_gen: None,
             last_nav_dir: 1,
+            always_on_top: false,
+            wheel_flip_accum: 0.0,
         };
 
         if updater::consume_just_upgraded_version().is_some() {
@@ -392,33 +408,56 @@ impl ViewRsApp {
         }
     }
 
+    fn chrome_is_overlay(&self, is_fullscreen: bool) -> bool {
+        is_fullscreen || self.frameless_fit_mode || self.settings.toolbar_hide_secs != 0
+    }
+
+    fn should_show_chrome(&self) -> bool {
+        !self.frameless_fit_mode
+            && !self.settings.toolbar_disabled()
+            && (self.chrome_visible
+                || self.current_image.is_none()
+                || self.has_modal_dialog()
+                || self.show_info)
+    }
+
     fn stage_size(&self, window: &Window) -> (f32, f32) {
         let size = window.viewport_size();
-        if window.is_fullscreen() {
+        if self.chrome_is_overlay(window.is_fullscreen()) {
             return (
                 f32::from(size.width).max(1.0),
                 f32::from(size.height).max(1.0),
             );
         }
-        let top_inset = 52.0;
-        let bottom_inset = if !self.files.is_empty() {
-            if self.show_filmstrip && self.files.len() >= 2 {
-                104.0
-            } else {
-                40.0
-            }
-        } else {
-            0.0
-        };
+        let top_inset = TOP_BAR_HEIGHT;
+        let bottom_inset = self.bottom_stage_inset(false);
         (
             f32::from(size.width).max(1.0),
             (f32::from(size.height) - top_inset - bottom_inset).max(1.0),
         )
     }
 
+    fn bottom_stage_inset(&self, is_fullscreen: bool) -> f32 {
+        if self.chrome_is_overlay(is_fullscreen) {
+            return 0.0;
+        }
+        let has_bottom_bar =
+            !self.files.is_empty() || self.settings.toolbar_position == ToolbarPosition::Bottom;
+        let status_h = if has_bottom_bar { 40.0 } else { 0.0 };
+        let filmstrip_h = if !self.files.is_empty() && self.show_filmstrip && self.files.len() >= 2
+        {
+            64.0
+        } else {
+            0.0
+        };
+        status_h + filmstrip_h
+    }
+
     fn mark_active(&mut self) {
         self.last_activity = Instant::now();
-        self.chrome_visible = true;
+        if !self.settings.toolbar_disabled() {
+            self.chrome_visible = true;
+        }
     }
 
     fn clear_toast(&mut self, cx: &mut Context<Self>) {
@@ -611,6 +650,7 @@ impl ViewRsApp {
             self.thumbs.insert(path, thumb);
         }
         let old = self.current_image.replace(decoded);
+        self.load_error = None;
         self.drop_current_texture_if_replaced(old, self.current_image.as_ref(), cx);
         self.flush_evicted_textures(cx);
         self.metadata = Some(meta);
@@ -624,6 +664,9 @@ impl ViewRsApp {
         if let Some(dir) = transition_dir {
             self.start_image_transition(dir, cx);
         }
+        if self.frameless_fit_mode {
+            self.pending_frameless_resize = true;
+        }
         self.trigger_directional_preload();
     }
 
@@ -632,6 +675,7 @@ impl ViewRsApp {
         self.drop_current_texture_if_replaced(old, None, cx);
         self.flush_evicted_textures(cx);
         self.metadata = None;
+        self.load_error = Some(err.to_string());
         self.anim_generation = self.anim_generation.wrapping_add(1);
         self.anim_frame_idx = 0;
         self.show_toast(err.to_string(), true, cx);
@@ -645,6 +689,7 @@ impl ViewRsApp {
     ) {
         self.load_generation = self.load_generation.wrapping_add(1);
         self.full_res_loading_gen = None;
+        self.load_error = None;
         let generation = self.load_generation;
 
         let Some(path) = self.files.get(self.current_index).cloned() else {
@@ -674,6 +719,9 @@ impl ViewRsApp {
 
         // 3) 浏览翻图未命中缓存：交由后台线程异步解码，绝不阻塞主线程与连续翻图；
         //    同时立即调度邻近图预加载，连续快翻时过期请求自动丢弃。
+        if self.frameless_fit_mode {
+            self.pending_frameless_resize = true;
+        }
         self.trigger_directional_preload();
         let cache = self.cache.clone();
         let path_for_worker = path.clone();
@@ -965,15 +1013,20 @@ impl ViewRsApp {
             .get_or_rotate(&path, &image, next_turns, direction);
         self.rotation_turns = next_turns;
 
-        // 旋转后重新测量实际可用画布尺寸，确保交换宽高后的自适应缩放与居中准确。
+        let (orig_w, orig_h) = (rotated.orig_width as f32, rotated.orig_height as f32);
         let stage_size = self.stage_size(window);
-        self.viewport_size = stage_size;
-        self.viewport.reset_fit(
-            rotated.orig_width as f32,
-            rotated.orig_height as f32,
-            stage_size.0,
-            stage_size.1,
-        );
+        if self.frameless_fit_mode {
+            let (budget_w, budget_h) = self.pre_frameless_size.unwrap_or(stage_size);
+            let (target_w, target_h) =
+                Viewport::frameless_window_size(orig_w, orig_h, budget_w, budget_h);
+            window.resize(gpui::size(px(target_w), px(target_h)));
+            self.viewport_size = (target_w, target_h);
+            self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
+        } else {
+            self.viewport_size = stage_size;
+            self.viewport
+                .reset_fit(orig_w, orig_h, stage_size.0, stage_size.1);
+        }
         self.full_res_loading_gen = None;
         if let Some(meta) = self.metadata.as_mut() {
             meta.width = rotated.orig_width;
@@ -1291,7 +1344,6 @@ impl ViewRsApp {
         self.show_print_dialog = false;
         self.show_export_dialog = false;
         self.show_editor_dialog = false;
-        self.show_update_dialog = false;
         self.rename_cursor = stem.len();
         self.rename_stem = stem;
         self.rename_ext = ext;
@@ -1899,8 +1951,96 @@ impl ViewRsApp {
         .detach();
     }
 
-    fn set_fit_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn enter_frameless_fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_active();
+        let Some(image) = self.current_image.as_ref() else {
+            return;
+        };
+        let (orig_w, orig_h) = (image.orig_width as f32, image.orig_height as f32);
+        if window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        #[cfg(target_os = "windows")]
+        if window.is_maximized() {
+            // GPUI 0.3.0 的 Windows zoom_window() 固定调用 SW_MAXIMIZE，不会还原最大化窗口。
+            self.show_toast("请先还原最大化窗口后再进入无边框贴图", false, cx);
+            return;
+        }
+        #[cfg(not(target_os = "windows"))]
+        if window.is_maximized() {
+            window.zoom_window();
+        }
+        let cur_size = window.viewport_size();
+        let (win_w, win_h) = (
+            f32::from(cur_size.width).max(1.0),
+            f32::from(cur_size.height).max(1.0),
+        );
+        if !self.frameless_fit_mode {
+            self.pre_frameless_size = Some((win_w, win_h));
+        }
+        let (budget_w, budget_h) = self.pre_frameless_size.unwrap_or((win_w, win_h));
+        let (target_w, target_h) =
+            Viewport::frameless_window_size(orig_w, orig_h, budget_w, budget_h);
+        self.frameless_fit_mode = true;
+        self.pending_frameless_resize = false;
+        self.show_info = false;
+        window.resize(gpui::size(px(target_w), px(target_h)));
+        self.viewport_size = (target_w, target_h);
+        self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
+        self.maybe_upgrade_proxy_to_full(window, cx);
+        self.show_toast("无边框贴图模式 · 拖动画面移动，按 Esc 退出", true, cx);
+        cx.notify();
+    }
+
+    fn exit_frameless_fit(&mut self, window: &mut Window, show_hint: bool, cx: &mut Context<Self>) {
+        if !self.frameless_fit_mode {
+            return;
+        }
+        self.frameless_fit_mode = false;
+        self.pending_frameless_resize = false;
+        if let Some((prev_w, prev_h)) = self.pre_frameless_size.take() {
+            window.resize(gpui::size(px(prev_w), px(prev_h)));
+            let bottom_inset = self.bottom_stage_inset(window.is_fullscreen());
+            let top_inset = if self.chrome_is_overlay(window.is_fullscreen()) {
+                0.0
+            } else {
+                TOP_BAR_HEIGHT
+            };
+            self.viewport_size = (
+                prev_w.max(1.0),
+                (prev_h - top_inset - bottom_inset).max(1.0),
+            );
+        } else {
+            self.viewport_size = self.stage_size(window);
+        }
+        if let Some(image) = self.current_image.as_ref() {
+            self.viewport.reset_fit(
+                image.orig_width as f32,
+                image.orig_height as f32,
+                self.viewport_size.0,
+                self.viewport_size.1,
+            );
+        }
+        if show_hint {
+            self.show_toast("已退出无边框贴图模式", false, cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_frameless_fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.frameless_fit_mode {
+            self.exit_frameless_fit(window, true, cx);
+        } else {
+            self.enter_frameless_fit(window, cx);
+        }
+    }
+
+    fn set_fit_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_active();
+        if self.frameless_fit_mode {
+            self.exit_frameless_fit(window, false, cx);
+            return;
+        }
         self.viewport_size = self.stage_size(window);
         let Some(image) = self.current_image.as_ref() else {
             return;
@@ -1914,8 +2054,11 @@ impl ViewRsApp {
         cx.notify();
     }
 
-    fn set_actual_size(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn set_actual_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_active();
+        if self.frameless_fit_mode {
+            self.exit_frameless_fit(window, false, cx);
+        }
         self.viewport_size = self.stage_size(window);
         let Some(image) = self.current_image.as_ref() else {
             return;
@@ -1933,7 +2076,46 @@ impl ViewRsApp {
         cx.notify();
     }
 
-    fn toggle_fit_actual(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn toggle_fit_actual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_active();
+        if self.frameless_fit_mode {
+            self.exit_frameless_fit(window, true, cx);
+            return;
+        }
+        self.viewport_size = self.stage_size(window);
+        let Some(image) = self.current_image.as_ref() else {
+            return;
+        };
+        match self.viewport.mode() {
+            FitMode::ActualSize => {
+                self.enter_frameless_fit(window, cx);
+                return;
+            }
+            FitMode::Manual => {
+                self.viewport.reset_fit(
+                    image.orig_width as f32,
+                    image.orig_height as f32,
+                    self.viewport_size.0,
+                    self.viewport_size.1,
+                );
+                self.show_toast("适应窗口", false, cx);
+                cx.notify();
+                return;
+            }
+            FitMode::FitWindow => {}
+        }
+        self.viewport.toggle_fit_or_actual(
+            image.orig_width as f32,
+            image.orig_height as f32,
+            self.viewport_size.0,
+            self.viewport_size.1,
+        );
+        self.maybe_upgrade_proxy_to_full(window, cx);
+        self.show_toast("实际尺寸 1:1（再点进入无边框贴图）", false, cx);
+        cx.notify();
+    }
+
+    fn toggle_fit_actual_two_state(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.mark_active();
         self.viewport_size = self.stage_size(window);
         let Some(image) = self.current_image.as_ref() else {
@@ -1995,10 +2177,6 @@ impl ViewRsApp {
             cx.notify();
             return;
         }
-        if self.show_update_dialog {
-            self.close_update_dialog(cx);
-            return;
-        }
         if self.show_rename_dialog {
             self.close_rename_dialog(window, cx);
             return;
@@ -2009,6 +2187,10 @@ impl ViewRsApp {
         }
         if self.show_assoc_dialog {
             self.close_assoc_dialog(cx);
+            return;
+        }
+        if self.frameless_fit_mode {
+            self.exit_frameless_fit(window, true, cx);
             return;
         }
         if window.is_fullscreen() {
@@ -2029,7 +2211,6 @@ impl ViewRsApp {
 
     fn has_modal_dialog(&self) -> bool {
         self.show_print_dialog
-            || self.show_update_dialog
             || self.show_whats_new
             || self.show_export_dialog
             || self.show_editor_dialog
@@ -2038,38 +2219,21 @@ impl ViewRsApp {
             || self.show_rename_dialog
     }
 
-    fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_active();
-        if self.has_modal_dialog() {
+        if self.has_modal_dialog() || event.delta.abs() < f32::EPSILON {
             return;
         }
         let Some(image) = self.current_image.as_ref() else {
             return;
         };
-        let stage_top = if window.is_fullscreen() { 0.0 } else { 52.0 };
-        self.viewport_size = self.stage_size(window);
-        let delta_y = match event.delta {
-            ScrollDelta::Lines(point) => point.y,
-            ScrollDelta::Pixels(point) => f32::from(point.y) / 40.0,
-        };
-        if delta_y.abs() < f32::EPSILON {
-            return;
-        }
-        let ctrl_or_cmd = if cfg!(target_os = "macos") {
-            event.modifiers.platform
+        let stage_top = if self.chrome_is_overlay(window.is_fullscreen()) {
+            0.0
         } else {
-            event.modifiers.control
+            TOP_BAR_HEIGHT
         };
-        if ctrl_or_cmd {
-            if delta_y > 0.0 {
-                self.step_image(-1, cx);
-            } else {
-                self.step_image(1, cx);
-            }
-            return;
-        }
-        let step = self.settings.wheel_zoom_factor();
-        let factor = if delta_y > 0.0 { step } else { 1.0 / step };
+        self.viewport_size = self.stage_size(window);
+        let factor = (1.0 + event.delta).clamp(0.5, 2.0);
         let stage_cursor_y =
             (f32::from(event.position.y) - stage_top).clamp(0.0, self.viewport_size.1);
         self.viewport.zoom_at(
@@ -2085,6 +2249,115 @@ impl ViewRsApp {
         cx.notify();
     }
 
+    fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_active();
+        if self.has_modal_dialog() {
+            return;
+        }
+        let Some(image) = self.current_image.as_ref() else {
+            return;
+        };
+        let stage_top = if self.chrome_is_overlay(window.is_fullscreen()) {
+            0.0
+        } else {
+            TOP_BAR_HEIGHT
+        };
+        self.viewport_size = self.stage_size(window);
+        let (is_pixels, raw_y) = match event.delta {
+            ScrollDelta::Lines(point) => (false, point.y),
+            ScrollDelta::Pixels(point) => (true, f32::from(point.y)),
+        };
+        if raw_y.abs() < f32::EPSILON {
+            return;
+        }
+        let ctrl_or_cmd = if cfg!(target_os = "macos") {
+            event.modifiers.platform
+        } else {
+            event.modifiers.control
+        };
+        let should_navigate = match self.settings.wheel_action {
+            WheelAction::Zoom => ctrl_or_cmd,
+            WheelAction::Navigate => !ctrl_or_cmd,
+        };
+        if should_navigate {
+            if is_pixels {
+                self.wheel_flip_accum += raw_y;
+                if self.wheel_flip_accum.abs() < 48.0 {
+                    return;
+                }
+                let dir = if self.wheel_flip_accum > 0.0 { -1 } else { 1 };
+                self.wheel_flip_accum = 0.0;
+                self.step_image(dir, cx);
+            } else if raw_y > 0.0 {
+                self.step_image(-1, cx);
+            } else {
+                self.step_image(1, cx);
+            }
+            return;
+        }
+        self.wheel_flip_accum = 0.0;
+        let step = self.settings.wheel_zoom_factor();
+        let factor = if is_pixels {
+            step.powf((raw_y / 48.0).clamp(-3.0, 3.0))
+        } else if raw_y > 0.0 {
+            step
+        } else {
+            1.0 / step
+        };
+        let stage_cursor_y =
+            (f32::from(event.position.y) - stage_top).clamp(0.0, self.viewport_size.1);
+        self.viewport.zoom_at(
+            factor,
+            f32::from(event.position.x),
+            stage_cursor_y,
+            image.orig_width as f32,
+            image.orig_height as f32,
+            self.viewport_size.0,
+            self.viewport_size.1,
+        );
+        self.maybe_upgrade_proxy_to_full(window, cx);
+        cx.notify();
+    }
+
+    fn toggle_always_on_top(&mut self, cx: &mut Context<Self>) {
+        self.mark_active();
+        let target = !self.always_on_top;
+        self.always_on_top = target;
+        cx.notify();
+
+        let task = cx
+            .background_executor()
+            .spawn(async move { apply_window_always_on_top(target) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(()) => {
+                    let msg = if target {
+                        "已置顶窗口"
+                    } else {
+                        "已取消窗口置顶"
+                    };
+                    app.show_toast(msg, false, cx);
+                }
+                Err(err) => {
+                    app.always_on_top = !target;
+                    app.show_toast(err, true, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn canvas_window_drag_active(&self) -> bool {
+        !self.should_show_chrome()
+            && !self.has_modal_dialog()
+            && self.current_image.as_ref().is_some_and(|img| {
+                let draw_w = img.orig_width as f32 * self.viewport.zoom();
+                let draw_h = img.orig_height as f32 * self.viewport.zoom();
+                draw_w <= self.viewport_size.0 + 1.0 && draw_h <= self.viewport_size.1 + 1.0
+            })
+    }
+
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -2095,7 +2368,7 @@ impl ViewRsApp {
         if self.has_modal_dialog() {
             return;
         }
-        if !window.is_fullscreen() && f32::from(event.position.y) < 52.0 {
+        if self.should_show_chrome() && f32::from(event.position.y) < TOP_BAR_HEIGHT {
             return;
         }
         if self.show_info {
@@ -2103,7 +2376,18 @@ impl ViewRsApp {
             cx.notify();
         }
         if event.click_count >= 2 && self.current_image.is_some() {
-            self.toggle_fit_actual(window, cx);
+            if self.canvas_window_drag_active() {
+                cx.stop_propagation();
+            }
+            if self.frameless_fit_mode {
+                self.exit_frameless_fit(window, true, cx);
+            } else {
+                self.toggle_fit_actual_two_state(window, cx);
+            }
+            return;
+        }
+        if self.canvas_window_drag_active() {
+            // 不消费按下事件，交由系统原生 WindowControlArea::Drag (HTCAPTION) 流畅拖动窗口。
             return;
         }
         if self.current_image.is_some() {
@@ -2122,6 +2406,7 @@ impl ViewRsApp {
         let was_hidden = !self.chrome_visible;
         self.mark_active();
         if !self.has_modal_dialog() {
+            self.wake_chrome(cx);
             self.wake_nav_buttons(cx);
         }
         if self.is_dragging
@@ -2208,20 +2493,23 @@ impl ViewRsApp {
         .detach();
     }
 
+    fn open_about_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_tab = SettingsTab::About;
+        self.update_error = None;
+        self.open_assoc_dialog(cx);
+    }
+
     fn check_updates_manual(&mut self, cx: &mut Context<Self>) {
         self.mark_active();
         if self.update_checking {
             return;
         }
         if self.available_update.is_some() {
-            self.update_error = None;
-            self.show_update_dialog = true;
-            cx.notify();
+            self.open_about_settings(cx);
             return;
         }
         self.update_checking = true;
         self.update_error = None;
-        self.show_toast("正在检查更新…", false, cx);
         let task = cx
             .background_executor()
             .spawn(async move { updater::check_for_updates() });
@@ -2232,7 +2520,8 @@ impl ViewRsApp {
                 match result {
                     Ok(Some(info)) => {
                         app.available_update = Some(info);
-                        app.show_update_dialog = true;
+                        app.settings_tab = SettingsTab::About;
+                        app.show_assoc_dialog = true;
                         app.clear_toast(cx);
                     }
                     Ok(None) => {
@@ -2250,15 +2539,6 @@ impl ViewRsApp {
             });
         })
         .detach();
-        cx.notify();
-    }
-
-    fn close_update_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.update_downloading {
-            return;
-        }
-        self.show_update_dialog = false;
-        self.update_error = None;
         cx.notify();
     }
 
@@ -2343,7 +2623,75 @@ impl ViewRsApp {
         .detach();
     }
 
+    fn wake_chrome(&mut self, cx: &mut Context<Self>) {
+        if self.settings.toolbar_disabled() || self.frameless_fit_mode {
+            if self.chrome_visible {
+                self.chrome_visible = false;
+                cx.notify();
+            }
+            return;
+        }
+        let was_hidden = !self.chrome_visible;
+        self.chrome_visible = true;
+        if was_hidden {
+            cx.notify();
+        }
+        if self.settings.toolbar_hide_timeout().is_none() || self.chrome_hide_timer_active {
+            return;
+        }
+        self.chrome_hide_timer_active = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let remaining = this
+                    .update(cx, |app, cx| {
+                        if app.settings.toolbar_disabled() || app.frameless_fit_mode {
+                            app.chrome_visible = false;
+                            app.chrome_hide_timer_active = false;
+                            cx.notify();
+                            return None;
+                        }
+                        let Some(timeout) = app.settings.toolbar_hide_timeout() else {
+                            app.chrome_visible = true;
+                            app.chrome_hide_timer_active = false;
+                            return None;
+                        };
+                        if app.current_image.is_none()
+                            || app.show_info
+                            || app.has_modal_dialog()
+                            || app.is_dragging
+                            || app.slideshow_active
+                        {
+                            return Some(Duration::from_millis(500));
+                        }
+                        let elapsed = app.last_activity.elapsed();
+                        if elapsed >= timeout {
+                            app.chrome_visible = false;
+                            app.chrome_hide_timer_active = false;
+                            cx.notify();
+                            None
+                        } else {
+                            Some(timeout - elapsed)
+                        }
+                    })
+                    .ok()
+                    .flatten();
+                let Some(wait) = remaining else {
+                    break;
+                };
+                cx.background_executor().timer(wait).await;
+            }
+        })
+        .detach();
+    }
+
     fn wake_nav_buttons(&mut self, cx: &mut Context<Self>) {
+        if self.settings.nav_buttons_disabled() {
+            if self.nav_buttons_visible {
+                self.nav_buttons_visible = false;
+                cx.notify();
+            }
+            return;
+        }
         if self.files.len() <= 1 {
             return;
         }
@@ -2360,6 +2708,12 @@ impl ViewRsApp {
             loop {
                 let remaining = this
                     .update(cx, |app, cx| {
+                        if app.settings.nav_buttons_disabled() {
+                            app.nav_buttons_visible = false;
+                            app.nav_hide_timer_active = false;
+                            cx.notify();
+                            return None;
+                        }
                         let Some(timeout) = app.settings.nav_buttons_hide_timeout() else {
                             app.nav_buttons_visible = true;
                             app.nav_hide_timer_active = false;
@@ -2430,7 +2784,6 @@ impl ViewRsApp {
         self.show_print_dialog = false;
         self.show_export_dialog = false;
         self.show_editor_dialog = false;
-        self.show_update_dialog = false;
         self.show_assoc_dialog = true;
         self.assoc_notice = None;
         if self.settings_tab == SettingsTab::Associations {
@@ -2765,18 +3118,20 @@ impl ViewRsApp {
 
         match active_tab {
             SettingsTab::Appearance => {
-                // Fullscreen hide chips
-                let mut fs_chips = div().flex().items_center().gap_1p5();
-                for (i, &secs) in FULLSCREEN_HIDE_OPTIONS.iter().enumerate() {
-                    let selected = self.settings.fullscreen_hide_secs == secs;
-                    let label = if secs == 0 {
+                // Toolbar hide chips (unified for windowed & fullscreen)
+                let mut toolbar_hide_chips = div().flex().items_center().gap_1p5();
+                for (i, &secs) in TOOLBAR_HIDE_OPTIONS.iter().enumerate() {
+                    let selected = self.settings.toolbar_hide_secs == secs;
+                    let label = if secs == TOOLBAR_HIDE_OFF {
+                        "不显示".to_owned()
+                    } else if secs == 0 {
                         "常驻".to_owned()
                     } else {
                         format!("{secs}秒")
                     };
-                    fs_chips = fs_chips.child(
+                    toolbar_hide_chips = toolbar_hide_chips.child(
                         div()
-                            .id(("settings-fshide", i))
+                            .id(("settings-toolbarhide", i))
                             .h(px(26.0))
                             .px_2p5()
                             .rounded_md()
@@ -2808,7 +3163,20 @@ impl ViewRsApp {
                                 palette.text_primary
                             }))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.settings.fullscreen_hide_secs = secs;
+                                this.settings.toolbar_hide_secs = secs;
+                                if secs == TOOLBAR_HIDE_OFF {
+                                    this.chrome_visible = false;
+                                    #[cfg(target_os = "macos")]
+                                    let hint = "已隐藏工具栏 · 按 ⌘, 打开设置";
+                                    #[cfg(not(target_os = "macos"))]
+                                    let hint = "已隐藏工具栏 · 按 Ctrl+, 打开设置";
+                                    this.show_toast(hint, true, cx);
+                                } else {
+                                    this.chrome_visible = true;
+                                    if secs > 0 {
+                                        this.wake_chrome(cx);
+                                    }
+                                }
                                 this.persist_settings();
                                 cx.notify();
                             }))
@@ -2820,7 +3188,9 @@ impl ViewRsApp {
                 let mut nav_chips = div().flex().items_center().gap_1p5();
                 for (i, &secs) in NAV_BUTTONS_HIDE_OPTIONS.iter().enumerate() {
                     let selected = self.settings.nav_buttons_hide_secs == secs;
-                    let label = if secs == 0 {
+                    let label = if secs == NAV_BUTTONS_OFF {
+                        "不显示".to_owned()
+                    } else if secs == 0 {
                         "常驻".to_owned()
                     } else {
                         format!("{secs}秒")
@@ -2868,308 +3238,357 @@ impl ViewRsApp {
                     );
                 }
 
-                content = content
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .px_1()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(palette.text_muted))
-                                    .child("界面外观"),
-                            )
-                            .child(
-                                div()
-                                    .rounded_xl()
-                                    .bg(rgb(palette.surface_bg))
-                                    .border_1()
-                                    .border_color(rgb(palette.border_color))
-                                    .overflow_hidden()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .h(px(48.0))
-                                            .px_4()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_2p5()
-                                                    .child(
-                                                        svg()
-                                                            .path(theme_icon)
-                                                            .size(px(15.0))
-                                                            .text_color(rgb(palette.text_muted)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(rgb(palette.text_primary))
-                                                            .child("主题"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(rgb(palette.text_muted))
-                                                            .child("L"),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .p(px(2.0))
-                                                    .rounded_lg()
-                                                    .bg(rgb(palette.canvas_bg))
-                                                    .border_1()
-                                                    .border_color(rgb(palette.border_color))
-                                                    .child(
-                                                        div()
-                                                            .id("settings-theme-dark")
-                                                            .h(px(24.0))
-                                                            .px_3()
-                                                            .rounded_md()
-                                                            .cursor_pointer()
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .bg(rgb(if is_dark {
-                                                                palette.active_bg
-                                                            } else {
-                                                                palette.canvas_bg
-                                                            }))
-                                                            .text_xs()
-                                                            .font_weight(if is_dark {
-                                                                FontWeight::MEDIUM
-                                                            } else {
-                                                                FontWeight::NORMAL
-                                                            })
-                                                            .text_color(rgb(if is_dark {
-                                                                palette.accent
-                                                            } else {
-                                                                palette.text_muted
-                                                            }))
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    this.theme = ThemeMode::Dark;
-                                                                    this.persist_settings();
-                                                                    cx.notify();
-                                                                },
-                                                            ))
-                                                            .child("深色"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id("settings-theme-light")
-                                                            .h(px(24.0))
-                                                            .px_3()
-                                                            .rounded_md()
-                                                            .cursor_pointer()
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .bg(rgb(if !is_dark {
-                                                                palette.active_bg
-                                                            } else {
-                                                                palette.canvas_bg
-                                                            }))
-                                                            .text_xs()
-                                                            .font_weight(if !is_dark {
-                                                                FontWeight::MEDIUM
-                                                            } else {
-                                                                FontWeight::NORMAL
-                                                            })
-                                                            .text_color(rgb(if !is_dark {
-                                                                palette.accent
-                                                            } else {
-                                                                palette.text_muted
-                                                            }))
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    this.theme = ThemeMode::Light;
-                                                                    this.persist_settings();
-                                                                    cx.notify();
-                                                                },
-                                                            ))
-                                                            .child("浅色"),
-                                                    ),
-                                            ),
-                                    )
-                                    .child(cell_divider())
-                                    .child(
-                                        div()
-                                            .h(px(48.0))
-                                            .px_4()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_2p5()
-                                                    .child(
-                                                        svg()
-                                                            .path("icons/grid-2x2.svg")
-                                                            .size(px(15.0))
-                                                            .text_color(rgb(palette.text_muted)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(rgb(palette.text_primary))
-                                                            .child("透明底纹"),
-                                                    ),
-                                            )
-                                            .child(switch_pill(
-                                                "settings-checker-toggle",
-                                                self.show_checkerboard,
-                                                |this, _, cx| {
-                                                    this.show_checkerboard =
-                                                        !this.show_checkerboard;
-                                                    this.persist_settings();
-                                                    cx.notify();
-                                                },
-                                            )),
-                                    )
-                                    .child(cell_divider())
-                                    .child(
-                                        div()
-                                            .h(px(48.0))
-                                            .px_4()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_2p5()
-                                                    .child(
-                                                        svg()
-                                                            .path("icons/images.svg")
-                                                            .size(px(15.0))
-                                                            .text_color(rgb(palette.text_muted)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(rgb(palette.text_primary))
-                                                            .child("底部缩略图栏"),
-                                                    ),
-                                            )
-                                            .child(switch_pill(
-                                                "settings-filmstrip-toggle",
-                                                self.show_filmstrip,
-                                                |this, w, cx| {
-                                                    this.show_filmstrip = !this.show_filmstrip;
-                                                    this.persist_settings();
-                                                    if this.show_filmstrip && this.files.len() >= 2
-                                                    {
-                                                        this.thumb_loader.schedule(
-                                                            &this.files,
-                                                            this.current_index,
-                                                        );
-                                                        this.start_thumb_watcher(w, cx);
-                                                    }
-                                                    cx.notify();
-                                                },
-                                            )),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .px_1()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(palette.text_muted))
-                                    .child("全屏模式"),
-                            )
-                            .child(
-                                div()
-                                    .rounded_xl()
-                                    .bg(rgb(palette.surface_bg))
-                                    .border_1()
-                                    .border_color(rgb(palette.border_color))
-                                    .overflow_hidden()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .h(px(48.0))
-                                            .px_4()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_2p5()
-                                                    .child(
-                                                        svg()
-                                                            .path("icons/chevron-right.svg")
-                                                            .size(px(15.0))
-                                                            .text_color(rgb(palette.text_muted)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(rgb(palette.text_primary))
-                                                            .child("左右切换按钮"),
-                                                    ),
-                                            )
-                                            .child(nav_chips),
-                                    )
-                                    .child(cell_divider())
-                                    .child(
-                                        div()
-                                            .h(px(48.0))
-                                            .px_4()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_2p5()
-                                                    .child(
-                                                        svg()
-                                                            .path("icons/maximize.svg")
-                                                            .size(px(15.0))
-                                                            .text_color(rgb(palette.text_muted)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(rgb(palette.text_primary))
-                                                            .child("全屏工具栏"),
-                                                    ),
-                                            )
-                                            .child(fs_chips),
-                                    ),
-                            ),
-                    );
+                content = content.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .px_1()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(palette.text_muted))
+                                .child("界面外观"),
+                        )
+                        .child(
+                            div()
+                                .rounded_xl()
+                                .bg(rgb(palette.surface_bg))
+                                .border_1()
+                                .border_color(rgb(palette.border_color))
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .h(px(48.0))
+                                        .px_4()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2p5()
+                                                .child(
+                                                    svg()
+                                                        .path(theme_icon)
+                                                        .size(px(15.0))
+                                                        .text_color(rgb(palette.text_muted)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(rgb(palette.text_primary))
+                                                        .child("主题"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(palette.text_muted))
+                                                        .child("L"),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .p(px(2.0))
+                                                .rounded_lg()
+                                                .bg(rgb(palette.canvas_bg))
+                                                .border_1()
+                                                .border_color(rgb(palette.border_color))
+                                                .child(
+                                                    div()
+                                                        .id("settings-theme-dark")
+                                                        .h(px(24.0))
+                                                        .px_3()
+                                                        .rounded_md()
+                                                        .cursor_pointer()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .bg(rgb(if is_dark {
+                                                            palette.active_bg
+                                                        } else {
+                                                            palette.canvas_bg
+                                                        }))
+                                                        .text_xs()
+                                                        .font_weight(if is_dark {
+                                                            FontWeight::MEDIUM
+                                                        } else {
+                                                            FontWeight::NORMAL
+                                                        })
+                                                        .text_color(rgb(if is_dark {
+                                                            palette.accent
+                                                        } else {
+                                                            palette.text_muted
+                                                        }))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.theme = ThemeMode::Dark;
+                                                            this.persist_settings();
+                                                            cx.notify();
+                                                        }))
+                                                        .child("深色"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("settings-theme-light")
+                                                        .h(px(24.0))
+                                                        .px_3()
+                                                        .rounded_md()
+                                                        .cursor_pointer()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .bg(rgb(if !is_dark {
+                                                            palette.active_bg
+                                                        } else {
+                                                            palette.canvas_bg
+                                                        }))
+                                                        .text_xs()
+                                                        .font_weight(if !is_dark {
+                                                            FontWeight::MEDIUM
+                                                        } else {
+                                                            FontWeight::NORMAL
+                                                        })
+                                                        .text_color(rgb(if !is_dark {
+                                                            palette.accent
+                                                        } else {
+                                                            palette.text_muted
+                                                        }))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.theme = ThemeMode::Light;
+                                                            this.persist_settings();
+                                                            cx.notify();
+                                                        }))
+                                                        .child("浅色"),
+                                                ),
+                                        ),
+                                )
+                                .child(cell_divider())
+                                .child(
+                                    div()
+                                        .h(px(48.0))
+                                        .px_4()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2p5()
+                                                .child(
+                                                    svg()
+                                                        .path("icons/grid-2x2.svg")
+                                                        .size(px(15.0))
+                                                        .text_color(rgb(palette.text_muted)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(rgb(palette.text_primary))
+                                                        .child("透明底纹"),
+                                                ),
+                                        )
+                                        .child(switch_pill(
+                                            "settings-checker-toggle",
+                                            self.show_checkerboard,
+                                            |this, _, cx| {
+                                                this.show_checkerboard = !this.show_checkerboard;
+                                                this.persist_settings();
+                                                cx.notify();
+                                            },
+                                        )),
+                                )
+                                .child(cell_divider())
+                                .child(
+                                    div()
+                                        .h(px(48.0))
+                                        .px_4()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2p5()
+                                                .child(
+                                                    svg()
+                                                        .path("icons/images.svg")
+                                                        .size(px(15.0))
+                                                        .text_color(rgb(palette.text_muted)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(rgb(palette.text_primary))
+                                                        .child("底部缩略图栏"),
+                                                ),
+                                        )
+                                        .child(switch_pill(
+                                            "settings-filmstrip-toggle",
+                                            self.show_filmstrip,
+                                            |this, w, cx| {
+                                                this.show_filmstrip = !this.show_filmstrip;
+                                                this.persist_settings();
+                                                if this.show_filmstrip && this.files.len() >= 2 {
+                                                    this.thumb_loader
+                                                        .schedule(&this.files, this.current_index);
+                                                    this.start_thumb_watcher(w, cx);
+                                                }
+                                                cx.notify();
+                                            },
+                                        )),
+                                )
+                                .child(cell_divider())
+                                .child(
+                                    div()
+                                        .h(px(48.0))
+                                        .px_4()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2p5()
+                                                .child(
+                                                    svg()
+                                                        .path("icons/settings.svg")
+                                                        .size(px(15.0))
+                                                        .text_color(rgb(palette.text_muted)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(rgb(palette.text_primary))
+                                                        .child("工具栏位置"),
+                                                ),
+                                        )
+                                        .child({
+                                            let mut pos_chips =
+                                                div().flex().items_center().gap_1p5();
+                                            for (i, &pos) in ToolbarPosition::ALL.iter().enumerate()
+                                            {
+                                                let selected =
+                                                    self.settings.toolbar_position == pos;
+                                                pos_chips = pos_chips.child(
+                                                    div()
+                                                        .id(("settings-toolbar-pos", i))
+                                                        .h(px(26.0))
+                                                        .px_3()
+                                                        .rounded_md()
+                                                        .cursor_pointer()
+                                                        .bg(rgb(if selected {
+                                                            palette.active_bg
+                                                        } else {
+                                                            palette.canvas_bg
+                                                        }))
+                                                        .border_1()
+                                                        .border_color(rgb(if selected {
+                                                            palette.accent
+                                                        } else {
+                                                            palette.border_color
+                                                        }))
+                                                        .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_xs()
+                                                        .font_weight(if selected {
+                                                            FontWeight::MEDIUM
+                                                        } else {
+                                                            FontWeight::NORMAL
+                                                        })
+                                                        .text_color(rgb(if selected {
+                                                            palette.accent
+                                                        } else {
+                                                            palette.text_primary
+                                                        }))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.settings.toolbar_position =
+                                                                    pos;
+                                                                this.persist_settings();
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child(pos.label()),
+                                                );
+                                            }
+                                            pos_chips
+                                        }),
+                                )
+                                .child(cell_divider())
+                                .child(
+                                    div()
+                                        .h(px(48.0))
+                                        .px_4()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2p5()
+                                                .child(
+                                                    svg()
+                                                        .path("icons/maximize.svg")
+                                                        .size(px(15.0))
+                                                        .text_color(rgb(palette.text_muted)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(rgb(palette.text_primary))
+                                                        .child("工具栏显示"),
+                                                ),
+                                        )
+                                        .child(toolbar_hide_chips),
+                                )
+                                .child(cell_divider())
+                                .child(
+                                    div()
+                                        .h(px(48.0))
+                                        .px_4()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2p5()
+                                                .child(
+                                                    svg()
+                                                        .path("icons/chevron-right.svg")
+                                                        .size(px(15.0))
+                                                        .text_color(rgb(palette.text_muted)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(rgb(palette.text_primary))
+                                                        .child("左右切换按钮"),
+                                                ),
+                                        )
+                                        .child(nav_chips),
+                                ),
+                        ),
+                );
             }
             SettingsTab::Browsing => {
                 // Slideshow interval chips
@@ -3425,6 +3844,90 @@ impl ViewRsApp {
                                                     cx.notify();
                                                 },
                                             )),
+                                    )
+                                    .child(cell_divider())
+                                    .child(
+                                        div()
+                                            .h(px(48.0))
+                                            .px_4()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2p5()
+                                                    .child(
+                                                        svg()
+                                                            .path("icons/chevron-right.svg")
+                                                            .size(px(15.0))
+                                                            .text_color(rgb(palette.text_muted)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(rgb(palette.text_primary))
+                                                            .child("鼠标滚轮"),
+                                                    ),
+                                            )
+                                            .child({
+                                                let mut wheel_chips =
+                                                    div().flex().items_center().gap_1p5();
+                                                for (i, &act) in WheelAction::ALL.iter().enumerate()
+                                                {
+                                                    let selected =
+                                                        self.settings.wheel_action == act;
+                                                    wheel_chips = wheel_chips.child(
+                                                        div()
+                                                            .id(("settings-wheel-act", i))
+                                                            .h(px(26.0))
+                                                            .px_2p5()
+                                                            .whitespace_nowrap()
+                                                            .rounded_md()
+                                                            .cursor_pointer()
+                                                            .bg(rgb(if selected {
+                                                                palette.active_bg
+                                                            } else {
+                                                                palette.canvas_bg
+                                                            }))
+                                                            .border_1()
+                                                            .border_color(rgb(if selected {
+                                                                palette.accent
+                                                            } else {
+                                                                palette.border_color
+                                                            }))
+                                                            .hover(move |s| {
+                                                                s.bg(rgb(palette.hover_bg))
+                                                            })
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .text_xs()
+                                                            .font_weight(if selected {
+                                                                FontWeight::MEDIUM
+                                                            } else {
+                                                                FontWeight::NORMAL
+                                                            })
+                                                            .text_color(rgb(if selected {
+                                                                palette.accent
+                                                            } else {
+                                                                palette.text_primary
+                                                            }))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.settings.wheel_action =
+                                                                        act;
+                                                                    this.persist_settings();
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(act.label()),
+                                                    );
+                                                }
+                                                wheel_chips
+                                            }),
                                     )
                                     .child(cell_divider())
                                     .child(
@@ -3965,24 +4468,45 @@ impl ViewRsApp {
                             .flex()
                             .items_center()
                             .gap_3p5()
-                            .child(img("app-icon.png").w(px(40.0)).h(px(40.0)).flex_shrink_0())
+                            .child(img("app-icon.png").w(px(44.0)).h(px(44.0)).flex_shrink_0())
                             .child(
                                 div()
                                     .flex()
-                                    .items_center()
-                                    .gap_2()
+                                    .flex_col()
+                                    .gap_1()
+                                    .min_w_0()
                                     .child(
                                         div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(palette.text_primary))
-                                            .child("ViewRS"),
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .child("ViewRS"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(palette.text_muted))
+                                                    .child(format!(
+                                                        "v{}  ·  MIT License",
+                                                        updater::CURRENT_VERSION
+                                                    )),
+                                            ),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(palette.text_muted))
-                                            .child(format!("v{}", updater::CURRENT_VERSION)),
+                                            .text_color(rgb(palette.text_primary))
+                                            .child("基于 Rust 与 GPUI 构建的极简高速跨平台看图器"),
+                                    )
+                                    .child(
+                                        div().text_xs().text_color(rgb(palette.text_muted)).child(
+                                            "A minimalist image viewer built with Rust & GPUI.",
+                                        ),
                                     ),
                             ),
                     )
@@ -4107,15 +4631,18 @@ impl ViewRsApp {
                                                     }))
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         if this.available_update.is_some() {
-                                                            this.show_assoc_dialog = false;
-                                                            this.update_error = None;
-                                                            this.show_update_dialog = true;
-                                                            cx.notify();
+                                                            this.start_update_download(cx);
                                                         } else {
                                                             this.check_updates_manual(cx);
                                                         }
                                                     }))
-                                                    .child(update_btn_label),
+                                                    .child(if self.update_downloading {
+                                                        "更新中…".to_owned()
+                                                    } else if self.available_update.is_some() {
+                                                        "立即更新".to_owned()
+                                                    } else {
+                                                        update_btn_label
+                                                    }),
                                             ),
                                     )
                                     .child(cell_divider())
@@ -4166,9 +4693,260 @@ impl ViewRsApp {
                                                     }))
                                                     .child("重置"),
                                             ),
+                                    )
+                                    .child(cell_divider())
+                                    .child(
+                                        div()
+                                            .h(px(48.0))
+                                            .px_4()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2p5()
+                                                    .child(
+                                                        svg()
+                                                            .path("icons/info.svg")
+                                                            .size(px(15.0))
+                                                            .text_color(rgb(palette.text_muted)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(rgb(palette.text_primary))
+                                                            .child("问题反馈"),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("settings-feedback-btn")
+                                                    .h(px(28.0))
+                                                    .px_3()
+                                                    .rounded_md()
+                                                    .cursor_pointer()
+                                                    .bg(rgb(palette.canvas_bg))
+                                                    .border_1()
+                                                    .border_color(rgb(palette.border_color))
+                                                    .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_xs()
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        if let Err(err) =
+                                                            open_map_url(updater::ISSUES_PAGE)
+                                                        {
+                                                            this.show_toast(err, true, cx);
+                                                        }
+                                                    }))
+                                                    .child("GitHub Issues ↗"),
+                                            ),
                                     ),
                             ),
                     );
+
+                if let Some(ref info) = self.available_update {
+                    let can_auto = info.can_auto_upgrade();
+                    let note_lines = updater::format_notes_for_ui(&info.notes);
+                    let mut update_card = div()
+                        .rounded_xl()
+                        .bg(rgb(palette.surface_bg))
+                        .border_1()
+                        .border_color(rgb(palette.border_color))
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(palette.text_primary))
+                                                .child(format!("发现新版本 v{}", info.version)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(palette.text_muted))
+                                                .child(format!(
+                                                    "v{} → v{}",
+                                                    updater::CURRENT_VERSION,
+                                                    info.version
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("settings-update-web-btn")
+                                        .h(px(24.0))
+                                        .px_2()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(rgb(palette.border_color))
+                                        .bg(rgb(palette.canvas_bg))
+                                        .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_xs()
+                                        .text_color(rgb(palette.text_muted))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.open_update_release_page(cx);
+                                        }))
+                                        .child("发布页 ↗"),
+                                ),
+                        );
+
+                    if !note_lines.is_empty() {
+                        let mut notes_box = div()
+                            .id("settings-update-notes")
+                            .max_h(px(150.0))
+                            .overflow_y_scroll()
+                            .p_2p5()
+                            .rounded_lg()
+                            .bg(rgb(palette.canvas_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .flex()
+                            .flex_col()
+                            .gap_1();
+                        for (idx, (is_heading, text)) in note_lines.into_iter().enumerate() {
+                            if is_heading {
+                                let mut h = div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(palette.text_primary))
+                                    .child(text);
+                                if idx > 0 {
+                                    h = h.pt_1();
+                                }
+                                notes_box = notes_box.child(h);
+                            } else {
+                                notes_box = notes_box.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(palette.text_muted))
+                                        .child(text),
+                                );
+                            }
+                        }
+                        update_card = update_card.child(notes_box);
+                    }
+
+                    if self.update_downloading {
+                        let (stage, downloaded, total) = self
+                            .update_progress
+                            .as_ref()
+                            .map_or((0, 0, 0), |p| p.snapshot());
+                        let (status_left, status_right, bar_ratio) = match stage {
+                            0 => ("准备下载…".to_owned(), String::new(), 0.06_f32),
+                            1 => {
+                                let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
+                                if total > 0 {
+                                    let tot_mb = total as f64 / (1024.0 * 1024.0);
+                                    let ratio = (downloaded as f32 / total as f32).clamp(0.0, 1.0);
+                                    (
+                                        format!("正在下载 · {dl_mb:.1} / {tot_mb:.1} MB"),
+                                        format!("{:.0}%", ratio * 100.0),
+                                        ratio,
+                                    )
+                                } else {
+                                    (format!("正在下载 · {dl_mb:.1} MB"), String::new(), 0.35_f32)
+                                }
+                            }
+                            2 => ("校验安装包…".to_owned(), "100%".to_owned(), 1.0_f32),
+                            _ => ("正在启动更新…".to_owned(), "100%".to_owned(), 1.0_f32),
+                        };
+                        update_card = update_card.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_xs()
+                                        .child(
+                                            div()
+                                                .text_color(rgb(palette.text_muted))
+                                                .child(status_left),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(rgb(palette.accent))
+                                                .child(status_right),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(rgb(palette.track_bg))
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(gpui::relative(bar_ratio))
+                                                .rounded_full()
+                                                .bg(rgb(palette.accent)),
+                                        ),
+                                ),
+                        );
+                    } else if let Some(ref err) = self.update_error {
+                        update_card = update_card
+                            .child(div().text_xs().text_color(rgb(0xe57373)).child(err.clone()));
+                    }
+
+                    update_card = update_card.child(
+                        div().flex().items_center().justify_end().child(
+                            div()
+                                .id("settings-update-now-btn")
+                                .h(px(30.0))
+                                .px_4()
+                                .rounded_lg()
+                                .bg(rgb(palette.accent))
+                                .hover(move |s| s.opacity(0.9))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(primary_fg))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_update_download(cx);
+                                }))
+                                .child(if self.update_downloading {
+                                    "更新中…"
+                                } else if can_auto {
+                                    "立即更新"
+                                } else {
+                                    "前往下载"
+                                }),
+                        ),
+                    );
+
+                    content = content.child(update_card);
+                }
             }
         }
 
@@ -4243,271 +5021,6 @@ impl ViewRsApp {
             .justify_center()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(panel)
-    }
-
-    fn render_update_dialog(
-        &self,
-        palette: ThemePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let Some(info) = self.available_update.as_ref() else {
-            return div().id("update-dialog-empty");
-        };
-        let primary_fg = match self.theme {
-            ThemeMode::Dark => 0x131314,
-            ThemeMode::Light => 0xffffff,
-        };
-        let overlay_bg = match self.theme {
-            ThemeMode::Dark => gpui::rgba(0x000000b0),
-            ThemeMode::Light => gpui::rgba(0x00000055),
-        };
-        let can_auto = info.can_auto_upgrade();
-        let primary_label = if self.update_downloading {
-            "更新中…"
-        } else if can_auto {
-            "立即更新"
-        } else {
-            "前往下载"
-        };
-
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .px_6()
-            .py_5()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.text_primary))
-                            .child(format!("发现新版本 v{}", info.version)),
-                    )
-                    .child(
-                        div()
-                            .id("update-close-btn")
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(rgb(palette.hover_bg)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_update_dialog(cx);
-                            }))
-                            .child(
-                                svg()
-                                    .path("icons/x.svg")
-                                    .size(px(14.0))
-                                    .text_color(rgb(palette.text_muted)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(palette.text_muted))
-                    .child(format!(
-                        "v{}  →  v{}",
-                        updater::CURRENT_VERSION,
-                        info.version
-                    )),
-            );
-
-        let note_lines = updater::format_notes_for_ui(&info.notes);
-        if !note_lines.is_empty() {
-            let mut list = div()
-                .id("update-notes-scroll")
-                .max_h(px(240.0))
-                .overflow_y_scroll()
-                .p_3()
-                .rounded_lg()
-                .bg(rgb(palette.canvas_bg))
-                .border_1()
-                .border_color(rgb(palette.border_color))
-                .flex()
-                .flex_col()
-                .gap_1p5();
-            for (idx, (is_heading, text)) in note_lines.into_iter().enumerate() {
-                if is_heading {
-                    let mut h = div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(palette.text_primary))
-                        .child(text);
-                    if idx > 0 {
-                        h = h.pt_1();
-                    }
-                    list = list.child(h);
-                } else {
-                    list = list.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(palette.text_muted))
-                            .child(text),
-                    );
-                }
-            }
-            body = body.child(list);
-        }
-
-        if self.update_downloading {
-            let (stage, downloaded, total) = self
-                .update_progress
-                .as_ref()
-                .map_or((0, 0, 0), |p| p.snapshot());
-            let (status_left, status_right, bar_ratio) = match stage {
-                0 => ("准备下载…".to_owned(), String::new(), 0.06_f32),
-                1 => {
-                    let dl_mb = downloaded as f64 / (1024.0 * 1024.0);
-                    if total > 0 {
-                        let tot_mb = total as f64 / (1024.0 * 1024.0);
-                        let ratio = (downloaded as f32 / total as f32).clamp(0.0, 1.0);
-                        (
-                            format!("正在下载 · {dl_mb:.1} / {tot_mb:.1} MB"),
-                            format!("{:.0}%", ratio * 100.0),
-                            ratio,
-                        )
-                    } else {
-                        (format!("正在下载 · {dl_mb:.1} MB"), String::new(), 0.35_f32)
-                    }
-                }
-                2 => ("校验安装包…".to_owned(), "100%".to_owned(), 1.0_f32),
-                _ => ("正在启动更新…".to_owned(), "100%".to_owned(), 1.0_f32),
-            };
-            body = body.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_xs()
-                            .child(div().text_color(rgb(palette.text_muted)).child(status_left))
-                            .child(div().text_color(rgb(palette.accent)).child(status_right)),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(6.0))
-                            .rounded_full()
-                            .bg(rgb(palette.track_bg))
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(gpui::relative(bar_ratio))
-                                    .rounded_full()
-                                    .bg(rgb(palette.accent)),
-                            ),
-                    ),
-            );
-        } else if let Some(ref err) = self.update_error {
-            body = body.child(div().text_xs().text_color(rgb(0xe57373)).child(err.clone()));
-        }
-
-        let mut footer = div().flex().items_center().justify_end().gap_2().pt_1();
-        if can_auto {
-            footer = footer.child(
-                div()
-                    .id("update-open-web-btn")
-                    .h(px(34.0))
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(palette.border_color))
-                    .text_xs()
-                    .text_color(rgb(palette.text_primary))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(palette.hover_bg)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_update_release_page(cx);
-                    }))
-                    .child("更新日志"),
-            );
-        }
-        footer = footer
-            .child(
-                div()
-                    .id("update-later-btn")
-                    .h(px(34.0))
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(palette.border_color))
-                    .text_xs()
-                    .text_color(rgb(palette.text_primary))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(palette.hover_bg)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.close_update_dialog(cx);
-                    }))
-                    .child("稍后"),
-            )
-            .child(
-                div()
-                    .id("update-primary-btn")
-                    .h(px(34.0))
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_lg()
-                    .bg(rgb(palette.accent))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(primary_fg))
-                    .cursor_pointer()
-                    .hover(move |style| style.opacity(0.9))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.start_update_download(cx);
-                    }))
-                    .child(primary_label),
-            );
-
-        let card = div()
-            .id("update-dialog-card")
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .w(px(520.0))
-            .max_w(px(560.0))
-            .rounded_xl()
-            .bg(rgb(palette.surface_bg))
-            .border_1()
-            .border_color(rgb(palette.border_color))
-            .child(body.child(footer));
-
-        div()
-            .id("update-dialog-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(overlay_bg)
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.close_update_dialog(cx);
-                }),
-            )
-            .child(card)
     }
 
     fn render_whats_new_dialog(
@@ -6269,32 +6782,12 @@ impl ViewRsApp {
             .child(card)
     }
 
-    fn render_top_bar(
+    fn build_toolbar_buttons(
         &self,
         palette: ThemePalette,
         is_fullscreen: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let rot_deg = (self.rotation_turns % 4) as u16 * 90;
-        let active_meta = self.metadata.as_ref().map(|m| {
-            let summary = if rot_deg != 0 {
-                format!(
-                    "{} × {}  ·  {}%  ·  {rot_deg}°",
-                    m.width,
-                    m.height,
-                    self.viewport.zoom_percent()
-                )
-            } else {
-                format!(
-                    "{} × {}  ·  {}%",
-                    m.width,
-                    m.height,
-                    self.viewport.zoom_percent()
-                )
-            };
-            (m.file_name.clone(), summary)
-        });
-
+    ) -> Div {
         let play_icon = if self.slideshow_active {
             "icons/pause.svg"
         } else {
@@ -6345,49 +6838,12 @@ impl ViewRsApp {
         let assoc_tip = "设置（Ctrl+,）";
 
         let theme = self.theme;
-
-        #[cfg(target_os = "macos")]
-        let left_pad = if is_fullscreen { px(20.0) } else { px(88.0) };
-        #[cfg(not(target_os = "macos"))]
-        let left_pad = px(20.0);
-
-        #[cfg(not(target_os = "macos"))]
-        let right_pad = if is_fullscreen { px(20.0) } else { px(0.0) };
-        #[cfg(target_os = "macos")]
-        let right_pad = px(20.0);
-
-        #[cfg_attr(target_os = "macos", allow(unused_mut))]
-        let mut actions = div().flex().items_center().h_full().gap_1().flex_shrink_0();
-
-        if let Some(ref update) = self.available_update {
-            let label = format!("更新 v{}", update.version);
-            actions = actions.child(
-                div()
-                    .id("top-bar-update-btn")
-                    .tooltip(build_tooltip("发现新版本，点击升级", theme))
-                    .h(px(28.0))
-                    .px_3()
-                    .mr_1()
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(palette.accent))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(palette.accent))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(palette.hover_bg)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.update_error = None;
-                        this.show_update_dialog = true;
-                        cx.notify();
-                    }))
-                    .child(label),
-            );
-        }
-
-        actions = actions
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .h_full()
+            .gap_1()
+            .flex_shrink_0()
             .child(toolbar_icon_button(
                 "open",
                 "icons/file-image.svg",
@@ -6447,10 +6903,10 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "fit",
                 "icons/actual-size.svg",
-                "实际尺寸 1:1 / 适应窗口（0 / 1）",
+                "视图模式：适应窗口 / 1:1 / 无边框贴图（0 / 1 / 2，Esc 退出）",
                 theme,
                 palette,
-                false,
+                self.frameless_fit_mode || self.viewport.mode() == FitMode::ActualSize,
                 cx.listener(|this, _, w, cx| {
                     this.toggle_fit_actual(w, cx);
                 }),
@@ -6536,24 +6992,127 @@ impl ViewRsApp {
                 cx.listener(|this, _, _, cx| {
                     this.open_assoc_dialog(cx);
                 }),
-            ))
-            .child(toolbar_icon_button(
-                "full",
-                full_icon,
-                full_tip,
-                theme,
-                palette,
-                is_fullscreen,
-                cx.listener(|this, _, w, cx| {
-                    this.mark_active();
-                    w.toggle_fullscreen();
-                    cx.notify();
-                }),
             ));
 
         #[cfg(not(target_os = "macos"))]
+        {
+            bar = bar.child(toolbar_icon_button(
+                "pin",
+                "icons/pin.svg",
+                "窗口置顶（Ctrl+T）",
+                theme,
+                palette,
+                self.always_on_top,
+                cx.listener(|this, _, _, cx| {
+                    this.toggle_always_on_top(cx);
+                }),
+            ));
+        }
+
+        bar.child(toolbar_icon_button(
+            "full",
+            full_icon,
+            full_tip,
+            theme,
+            palette,
+            is_fullscreen,
+            cx.listener(|this, _, w, cx| {
+                this.mark_active();
+                w.toggle_fullscreen();
+                cx.notify();
+            }),
+        ))
+    }
+
+    fn render_top_bar(
+        &self,
+        palette: ThemePalette,
+        is_fullscreen: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let show_top_tools = self.settings.toolbar_position == ToolbarPosition::Top;
+        let rot_deg = (self.rotation_turns % 4) as u16 * 90;
+        let active_meta = self.metadata.as_ref().map(|m| {
+            let summary = if show_top_tools {
+                if rot_deg != 0 {
+                    format!(
+                        "{} × {}  ·  {}%  ·  {rot_deg}°",
+                        m.width,
+                        m.height,
+                        self.viewport.zoom_percent()
+                    )
+                } else {
+                    format!(
+                        "{} × {}  ·  {}%",
+                        m.width,
+                        m.height,
+                        self.viewport.zoom_percent()
+                    )
+                }
+            } else if rot_deg != 0 {
+                format!(
+                    "{}  ·  {} × {}  ·  {}  ·  {rot_deg}°",
+                    m.format_label, m.width, m.height, m.file_size
+                )
+            } else {
+                format!(
+                    "{}  ·  {} × {}  ·  {}",
+                    m.format_label, m.width, m.height, m.file_size
+                )
+            };
+            (m.file_name.clone(), summary)
+        });
+
+        let theme = self.theme;
+
+        #[cfg(target_os = "macos")]
+        let left_pad = if is_fullscreen { px(20.0) } else { px(88.0) };
+        #[cfg(not(target_os = "macos"))]
+        let left_pad = px(20.0);
+
+        #[cfg(not(target_os = "macos"))]
+        let right_pad = if is_fullscreen { px(20.0) } else { px(0.0) };
+        #[cfg(target_os = "macos")]
+        let right_pad = px(20.0);
+
+        let mut actions = div().flex().items_center().h_full().gap_1().flex_shrink_0();
+
+        if let Some(ref update) = self.available_update {
+            let label = format!("更新 v{}", update.version);
+            actions = actions.child(
+                div()
+                    .id("top-bar-update-btn")
+                    .tooltip(build_tooltip("发现新版本，点击升级", theme))
+                    .h(px(24.0))
+                    .px_2p5()
+                    .mr_1()
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(palette.accent))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(palette.accent))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(rgb(palette.hover_bg)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_about_settings(cx);
+                    }))
+                    .child(label),
+            );
+        }
+
+        if show_top_tools {
+            actions = actions.child(self.build_toolbar_buttons(palette, is_fullscreen, cx));
+        }
+
+        #[cfg(not(target_os = "macos"))]
         if !is_fullscreen {
-            actions = actions.child(toolbar_divider(palette)).child(
+            if show_top_tools {
+                actions = actions.child(toolbar_divider(palette));
+            }
+            actions = actions.child(
                 div()
                     .flex()
                     .items_center()
@@ -6598,7 +7157,7 @@ impl ViewRsApp {
             .top_0()
             .left_0()
             .right_0()
-            .h(px(52.0))
+            .h(px(TOP_BAR_HEIGHT))
             .pl(left_pad)
             .pr(right_pad)
             .flex()
@@ -6635,7 +7194,7 @@ impl ViewRsApp {
                         .child(
                             div()
                                 .id("titlebar-filename")
-                                .tooltip(build_tooltip("双击重命名", theme))
+                                .tooltip(build_tooltip("重命名（F2 / 双击）", theme))
                                 .px_1p5()
                                 .py(px(3.0))
                                 .rounded_md()
@@ -6694,8 +7253,11 @@ impl ViewRsApp {
     fn render_bottom_progress(
         &self,
         palette: ThemePalette,
+        is_fullscreen: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let tools_at_bottom = self.settings.toolbar_position == ToolbarPosition::Bottom;
+        let has_files = !self.files.is_empty();
         let total = self.files.len().max(1);
         let current = (self.current_index + 1).min(total);
         let ratio = (current as f32 / total as f32).clamp(0.0, 1.0);
@@ -6704,18 +7266,19 @@ impl ViewRsApp {
         let zoom_pct = format!("{}%", self.viewport.zoom_percent());
 
         let status_label = if self.slideshow_active {
-            format!("幻灯片播放 · {current} / {total}")
+            if tools_at_bottom {
+                format!("播放 · {current}/{total}")
+            } else {
+                format!("幻灯片播放 · {current} / {total}")
+            }
         } else {
             format!("{current} / {total}")
         };
 
-        let mut left_group = div()
-            .flex()
-            .flex_1()
-            .items_center()
-            .gap_3()
-            .min_w_0()
-            .child(
+        let mut left_group = div().flex().flex_1().items_center().gap_2p5().min_w_0();
+
+        if has_files {
+            left_group = left_group.child(
                 div()
                     .id("filmstrip-toggle")
                     .tooltip(build_tooltip("缩略图（G）", self.theme))
@@ -6756,21 +7319,49 @@ impl ViewRsApp {
                     ),
             );
 
-        if let Some(meta) = self.metadata.as_ref() {
-            let mut summary = format!(
-                "{}  ·  {} × {}  ·  {}",
-                meta.format_label, meta.width, meta.height, meta.file_size
-            );
-            let rot_deg = (self.rotation_turns % 4) as u16 * 90;
-            if rot_deg != 0 {
-                summary.push_str(&format!("  ·  {rot_deg}°"));
+            if tools_at_bottom {
+                let compact_bar_w = 72.0_f32;
+                let compact_fill_w = (compact_bar_w * ratio).max(4.0);
+                left_group = left_group
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .flex_shrink_0()
+                            .text_color(rgb(palette.text_muted))
+                            .child(status_label.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(compact_bar_w))
+                            .h(px(3.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(rgb(palette.track_bg))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(compact_fill_w))
+                                    .rounded_full()
+                                    .bg(rgb(palette.accent)),
+                            ),
+                    );
+            } else if let Some(meta) = self.metadata.as_ref() {
+                let mut summary = format!(
+                    "{}  ·  {} × {}  ·  {}",
+                    meta.format_label, meta.width, meta.height, meta.file_size
+                );
+                let rot_deg = (self.rotation_turns % 4) as u16 * 90;
+                if rot_deg != 0 {
+                    summary.push_str(&format!("  ·  {rot_deg}°"));
+                }
+                left_group = left_group.child(
+                    div()
+                        .text_color(rgb(palette.text_muted))
+                        .truncate()
+                        .child(summary),
+                );
             }
-            left_group = left_group.child(
-                div()
-                    .text_color(rgb(palette.text_muted))
-                    .truncate()
-                    .child(summary),
-            );
         }
 
         if let Some(image) = self.current_image.as_ref()
@@ -6822,45 +7413,57 @@ impl ViewRsApp {
             );
         }
 
-        let center_group = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .min_w(px(48.0))
-                    .flex()
-                    .justify_end()
-                    .whitespace_nowrap()
-                    .text_color(rgb(palette.text_muted))
-                    .child(status_label),
-            )
-            .child(
-                div()
-                    .w(px(bar_total_w))
-                    .h(px(3.0))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .bg(rgb(palette.track_bg))
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .h_full()
-                            .w(px(fill_w))
-                            .rounded_full()
-                            .bg(rgb(palette.accent)),
-                    ),
-            );
+        let center_group = if tools_at_bottom {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .h_full()
+                .flex_shrink_0()
+                .child(self.build_toolbar_buttons(palette, is_fullscreen, cx))
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .min_w(px(48.0))
+                        .flex()
+                        .justify_end()
+                        .whitespace_nowrap()
+                        .text_color(rgb(palette.text_muted))
+                        .child(status_label),
+                )
+                .child(
+                    div()
+                        .w(px(bar_total_w))
+                        .h(px(3.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(rgb(palette.track_bg))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(px(fill_w))
+                                .rounded_full()
+                                .bg(rgb(palette.accent)),
+                        ),
+                )
+        };
 
-        let right_group = div()
+        let mut right_group = div()
             .flex()
             .flex_1()
-            .min_w(px(120.0))
+            .min_w(px(if has_files { 120.0 } else { 0.0 }))
             .items_center()
-            .justify_end()
-            .child(
+            .justify_end();
+
+        if has_files {
+            right_group = right_group.child(
                 div()
                     .flex()
                     .items_center()
@@ -6894,7 +7497,10 @@ impl ViewRsApp {
                     .child(
                         div()
                             .id("zoom-toggle-btn")
-                            .tooltip(build_tooltip("切换缩放比例（0 / 1）", self.theme))
+                            .tooltip(build_tooltip(
+                                "切换视图：适应窗口 / 1:1 / 无边框贴图（0 / 1 / 2）",
+                                self.theme,
+                            ))
                             .h(px(28.0))
                             .w(px(56.0))
                             .flex_shrink_0()
@@ -6939,6 +7545,7 @@ impl ViewRsApp {
                             ),
                     ),
             );
+        }
 
         div()
             .id("bottom-status-bar")
@@ -7061,7 +7668,7 @@ impl ViewRsApp {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .absolute()
-            .top(px(68.0))
+            .top(px(52.0))
             .right_4()
             .w(px(308.0))
             .max_h(px(540.0))
@@ -8138,21 +8745,36 @@ impl Render for ViewRsApp {
             palette.canvas_bg
         };
 
-        if !is_fullscreen {
+        if self.settings.toolbar_disabled() || self.frameless_fit_mode {
+            self.chrome_visible = false;
+        } else if self.settings.toolbar_hide_timeout().is_none() {
             self.chrome_visible = true;
-        } else if let Some(timeout) = self.settings.fullscreen_hide_timeout()
+        } else if let Some(timeout) = self.settings.toolbar_hide_timeout()
             && self.current_image.is_some()
             && !self.show_info
-            && !self.show_print_dialog
-            && !self.show_update_dialog
-            && !self.show_export_dialog
-            && !self.show_editor_dialog
-            && !self.show_assoc_dialog
+            && !self.has_modal_dialog()
             && !self.is_dragging
             && !self.slideshow_active
             && self.last_activity.elapsed() > timeout
         {
             self.chrome_visible = false;
+        }
+
+        if self.pending_frameless_resize && self.frameless_fit_mode {
+            self.pending_frameless_resize = false;
+            if let Some(image) = self.current_image.as_ref() {
+                let (orig_w, orig_h) = (image.orig_width as f32, image.orig_height as f32);
+                let cur = window.viewport_size();
+                let (budget_w, budget_h) = self.pre_frameless_size.unwrap_or((
+                    f32::from(cur.width).max(1.0),
+                    f32::from(cur.height).max(1.0),
+                ));
+                let (target_w, target_h) =
+                    Viewport::frameless_window_size(orig_w, orig_h, budget_w, budget_h);
+                window.resize(gpui::size(px(target_w), px(target_h)));
+                self.viewport_size = (target_w, target_h);
+                self.viewport.reset_fit(orig_w, orig_h, target_w, target_h);
+            }
         }
 
         let new_size = self.stage_size(window);
@@ -8196,6 +8818,9 @@ impl Render for ViewRsApp {
             .on_action(
                 cx.listener(|this, _: &ToggleFitOrActual, w, cx| this.toggle_fit_actual(w, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &ToggleFramelessFit, w, cx| this.toggle_frameless_fit(w, cx)),
+            )
             .on_action(cx.listener(|this, _: &ZoomIn, w, cx| this.zoom_center(ZOOM_STEP, w, cx)))
             .on_action(
                 cx.listener(|this, _: &ZoomOut, w, cx| this.zoom_center(1.0 / ZOOM_STEP, w, cx)),
@@ -8208,6 +8833,10 @@ impl Render for ViewRsApp {
             }))
             .on_action(cx.listener(|this, _: &ToggleFullscreen, w, cx| {
                 this.mark_active();
+                if this.frameless_fit_mode {
+                    this.frameless_fit_mode = false;
+                    this.pre_frameless_size = None;
+                }
                 w.toggle_fullscreen();
                 cx.notify();
             }))
@@ -8262,6 +8891,14 @@ impl Render for ViewRsApp {
             .on_action(cx.listener(|this, _: &OpenAssociations, _, cx| {
                 this.open_assoc_dialog(cx);
             }))
+            .on_action(cx.listener(|this, _: &RenameFile, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.open_rename_dialog(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAlwaysOnTop, _, cx| {
+                this.toggle_always_on_top(cx);
+            }))
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, w, cx| {
                 if let Some(first) = paths.paths().first() {
                     this.open_path(first, w, cx);
@@ -8271,6 +8908,7 @@ impl Render for ViewRsApp {
                     cx.notify();
                 }
             }))
+            .on_pinch(cx.listener(Self::on_pinch))
             .on_scroll(cx.listener(Self::on_scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -8304,14 +8942,12 @@ impl Render for ViewRsApp {
         };
 
         if let Some(image) = self.current_image.as_ref() {
-            let top_inset = if is_fullscreen { 0.0 } else { 52.0 };
-            let bottom_inset = if is_fullscreen || self.files.is_empty() {
+            let top_inset = if self.chrome_is_overlay(is_fullscreen) {
                 0.0
-            } else if self.show_filmstrip && self.files.len() >= 2 {
-                104.0
             } else {
-                40.0
+                TOP_BAR_HEIGHT
             };
+            let bottom_inset = self.bottom_stage_inset(is_fullscreen);
 
             let slide_dist = (self.viewport_size.0 * 0.36).clamp(180.0, 420.0);
             let (anim_dx, anim_scale, anim_opacity, prev_dx, prev_scale, prev_opacity) =
@@ -8426,6 +9062,15 @@ impl Render for ViewRsApp {
             }
 
             stage = stage.child(frame);
+            if self.canvas_window_drag_active() {
+                stage = stage.child(
+                    div()
+                        .id("frameless-window-drag")
+                        .absolute()
+                        .inset_0()
+                        .window_control_area(WindowControlArea::Drag),
+                );
+            }
             stage = if self.is_dragging {
                 stage.cursor_grabbing()
             } else {
@@ -8434,6 +9079,8 @@ impl Render for ViewRsApp {
 
             let show_nav_buttons = self.files.len() > 1
                 && !self.has_modal_dialog()
+                && !self.frameless_fit_mode
+                && !self.settings.nav_buttons_disabled()
                 && (self.settings.nav_buttons_hide_timeout().is_none() || self.nav_buttons_visible);
             if show_nav_buttons {
                 let theme = self.theme;
@@ -8495,17 +9142,124 @@ impl Render for ViewRsApp {
             }
 
             canvas = canvas.child(stage);
+        } else if !self.files.is_empty() {
+            let top_inset = if self.chrome_is_overlay(is_fullscreen) {
+                0.0
+            } else {
+                TOP_BAR_HEIGHT
+            };
+            let bottom_inset = self.bottom_stage_inset(is_fullscreen);
+            let file_name = self
+                .files
+                .get(self.current_index)
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let err_msg = self
+                .load_error
+                .clone()
+                .unwrap_or_else(|| "无法读取该图片".to_owned());
+            let mut err_stage = div()
+                .relative()
+                .size_full()
+                .pt(px(top_inset))
+                .pb(px(bottom_inset))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(palette.text_primary))
+                        .child(file_name),
+                )
+                .child(
+                    div()
+                        .max_w(px(460.0))
+                        .px_4()
+                        .text_xs()
+                        .text_color(rgb(palette.text_muted))
+                        .child(err_msg),
+                );
+            let show_nav_buttons = self.files.len() > 1
+                && !self.has_modal_dialog()
+                && !self.frameless_fit_mode
+                && !self.settings.nav_buttons_disabled()
+                && (self.settings.nav_buttons_hide_timeout().is_none() || self.nav_buttons_visible);
+            if show_nav_buttons {
+                let theme = self.theme;
+                err_stage = err_stage
+                    .child(
+                        div()
+                            .id("stage-prev-btn")
+                            .tooltip(build_tooltip("上一张（←）", theme))
+                            .absolute()
+                            .left_4()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .rounded_full()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .opacity(0.72)
+                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| this.step_image(-1, cx)))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-left.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(palette.text_primary)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("stage-next-btn")
+                            .tooltip(build_tooltip("下一张（→）", theme))
+                            .absolute()
+                            .right_4()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .rounded_full()
+                            .bg(rgb(palette.surface_bg))
+                            .border_1()
+                            .border_color(rgb(palette.border_color))
+                            .opacity(0.72)
+                            .hover(move |s| s.opacity(1.0).bg(rgb(palette.hover_bg)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| this.step_image(1, cx)))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-right.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(palette.text_primary)),
+                            ),
+                    );
+            }
+            canvas = canvas.child(err_stage);
         } else {
             canvas = canvas.child(self.render_empty_state(palette, cx));
         }
 
-        if !is_fullscreen || self.chrome_visible || self.current_image.is_none() {
+        if self.should_show_chrome() {
             canvas = canvas.child(self.render_top_bar(palette, window.is_fullscreen(), cx));
-            if !self.files.is_empty() {
-                if self.show_filmstrip && self.files.len() >= 2 {
-                    canvas = canvas.child(self.render_filmstrip(palette, cx));
-                }
-                canvas = canvas.child(self.render_bottom_progress(palette, cx));
+            if !self.files.is_empty() && self.show_filmstrip && self.files.len() >= 2 {
+                canvas = canvas.child(self.render_filmstrip(palette, cx));
+            }
+            if !self.files.is_empty() || self.settings.toolbar_position == ToolbarPosition::Bottom {
+                canvas =
+                    canvas.child(self.render_bottom_progress(palette, window.is_fullscreen(), cx));
             }
         }
 
@@ -8527,10 +9281,6 @@ impl Render for ViewRsApp {
 
         if self.show_editor_dialog {
             canvas = canvas.child(self.render_editor_dialog(palette, window, cx));
-        }
-
-        if self.show_update_dialog && self.available_update.is_some() {
-            canvas = canvas.child(self.render_update_dialog(palette, cx));
         }
 
         if self.show_whats_new {
@@ -8559,12 +9309,18 @@ impl Render for ViewRsApp {
                         this.clear_toast(cx);
                     }))
                     .absolute()
-                    .bottom(px(if self.show_filmstrip && self.files.len() >= 2 {
+                    .bottom(px(if !self.should_show_chrome() {
+                        14.0
+                    } else if self.show_filmstrip && self.files.len() >= 2 {
                         112.0
                     } else {
                         48.0
                     }))
-                    .max_w(px(560.0))
+                    .max_w(px(if !self.should_show_chrome() {
+                        (self.viewport_size.0 - 20.0).clamp(140.0, 560.0)
+                    } else {
+                        560.0
+                    }))
                     .px_4()
                     .py_2()
                     .overflow_hidden()
@@ -8665,8 +9421,8 @@ fn toolbar_icon_button(
     let mut btn = div()
         .id(id)
         .tooltip(build_tooltip(tooltip_text, theme))
-        .w(px(32.0))
-        .h(px(32.0))
+        .w(px(30.0))
+        .h(px(30.0))
         .flex()
         .items_center()
         .justify_center()
@@ -8683,7 +9439,7 @@ fn toolbar_icon_button(
         .child(
             svg()
                 .path(icon_path)
-                .size(px(16.0))
+                .size(px(15.0))
                 .text_color(rgb(icon_color)),
         );
 
@@ -8903,7 +9659,7 @@ fn window_control_button(
         .id(id)
         .tooltip(build_tooltip(tooltip_text, theme))
         .w(px(44.0))
-        .h(px(52.0))
+        .h(px(TOP_BAR_HEIGHT))
         .flex()
         .items_center()
         .justify_center()
@@ -9144,5 +9900,68 @@ impl EntityInputHandler for ViewRsApp {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         Some(self.rename_stem.encode_utf16().count())
+    }
+}
+
+/// 切换当前 ViewRS 窗口的置顶状态（零 `unsafe`，Windows 原生 `SetWindowPos` / Linux `wmctrl`）。
+fn apply_window_always_on_top(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = r#"
+$pidVal = [int]$env:VIEWRS_PID
+$topmost = $env:VIEWRS_TOPMOST -eq '1'
+$hwnd = (Get-Process -Id $pidVal -ErrorAction Stop).MainWindowHandle
+if ($hwnd -eq [System.IntPtr]::Zero) { throw '未找到主窗口句柄' }
+Add-Type -Namespace ViewRsWin -Name TopmostApi -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)] public static extern bool SetWindowPos(System.IntPtr hWnd, System.IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);' -ErrorAction SilentlyContinue
+$after = if ($topmost) { [System.IntPtr]::new(-1) } else { [System.IntPtr]::new(-2) }
+$ok = [ViewRsWin.TopmostApi]::SetWindowPos($hwnd, $after, 0, 0, 0, 0, 0x0013)
+if (-not $ok) { throw 'SetWindowPos 调用失败' }
+"#;
+        let output = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ])
+            .env("VIEWRS_PID", std::process::id().to_string())
+            .env("VIEWRS_TOPMOST", if enabled { "1" } else { "0" })
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| format!("窗口置顶调用失败：{err}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let msg = stderr
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("切换窗口置顶失败");
+            return Err(format!("窗口置顶失败：{msg}"));
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Command;
+        let action = if enabled { "add,above" } else { "remove,above" };
+        let output = Command::new("wmctrl")
+            .args(["-r", ":ACTIVE:", "-b", action])
+            .output()
+            .map_err(|_| "Linux 窗口置顶需要安装 wmctrl（仅 X11）".to_owned())?;
+        if !output.status.success() {
+            return Err("当前桌面环境暂不支持窗口置顶".to_owned());
+        }
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = enabled;
+        Err("当前系统暂不支持窗口置顶".to_owned())
     }
 }

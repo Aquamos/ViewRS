@@ -37,4 +37,4 @@ Use concise Conventional Commits prefixes: `feat:`, `fix:`, `docs:`, `refactor:`
 
 ## License / 协议
 
-By submitting a contribution, you agree that it will be licensed under the repository's `LICENSE` (`MITNC-1.0` / `LicenseRef-MITNC-1.0`).
+By submitting a contribution, you agree that it will be licensed under the repository's `LICENSE` (**MIT License**).

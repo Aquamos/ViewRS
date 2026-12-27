@@ -23,8 +23,10 @@ actions!(
         FitWindow,
         /// 1:1 实际尺寸。
         ActualSize,
-        /// 在「适应窗口」与「1:1 实际尺寸」之间切换。
+        /// 在「适应窗口 / 1:1 实际尺寸 / 无边框贴图」之间循环切换。
         ToggleFitOrActual,
+        /// 进入或退出「无边框贴图模式」（按当前窗口大小贴合图片并隐藏顶/底栏，Esc 退出）。
+        ToggleFramelessFit,
         /// 放大视图。
         ZoomIn,
         /// 缩小视图。
@@ -61,6 +63,10 @@ actions!(
         OpenEditor,
         /// 打开默认应用 / 文件关联配置弹窗（Ctrl/Cmd+,）。
         OpenAssociations,
+        /// 就地重命名当前图片（F2）。
+        RenameFile,
+        /// 切换窗口置顶（Ctrl/Cmd+T）。
+        ToggleAlwaysOnTop,
     ]
 );
 
@@ -101,6 +107,8 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new(sec!("0"), FitWindow, context),
         KeyBinding::new("1", ActualSize, context),
         KeyBinding::new(sec!("1"), ActualSize, context),
+        KeyBinding::new("2", ToggleFramelessFit, context),
+        KeyBinding::new(sec!("2"), ToggleFramelessFit, context),
         KeyBinding::new("=", ZoomIn, context),
         KeyBinding::new("+", ZoomIn, context),
         KeyBinding::new(sec!("="), ZoomIn, context),
@@ -128,5 +136,7 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new(sec!("s"), OpenExport, context),
         KeyBinding::new(sec!("e"), OpenEditor, context),
         KeyBinding::new(sec!(","), OpenAssociations, context),
+        KeyBinding::new("f2", RenameFile, context),
+        KeyBinding::new(sec!("t"), ToggleAlwaysOnTop, context),
     ]);
 }

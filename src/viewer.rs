@@ -120,6 +120,20 @@ impl Viewport {
         scale_x.min(scale_y).min(1.0).clamp(MIN_ZOOM, MAX_ZOOM)
     }
 
+    /// 无边框贴图模式下，根据当前软件窗口尺寸计算紧贴图片比例的目标窗口宽高（消除黑边）。
+    #[must_use]
+    pub fn frameless_window_size(img_w: f32, img_h: f32, win_w: f32, win_h: f32) -> (f32, f32) {
+        const MIN_W: f32 = 160.0;
+        const MIN_H: f32 = 96.0;
+        if img_w <= 0.0 || img_h <= 0.0 || win_w <= 0.0 || win_h <= 0.0 {
+            return (win_w.max(MIN_W), win_h.max(MIN_H));
+        }
+        let scale = (win_w / img_w).min(win_h / img_h).min(1.0);
+        let fit_w = (img_w * scale).round().clamp(MIN_W, win_w.max(MIN_W));
+        let fit_h = (img_h * scale).round().clamp(MIN_H, win_h.max(MIN_H));
+        (fit_w, fit_h)
+    }
+
     /// 重置为适应窗口居中显示。
     pub fn reset_fit(&mut self, img_w: f32, img_h: f32, view_w: f32, view_h: f32) {
         self.zoom = Self::fit_zoom(img_w, img_h, view_w, view_h);
@@ -319,5 +333,29 @@ mod tests {
 
         assert_eq!(vp.pan_x(), 0.0);
         assert_eq!(vp.pan_y(), 0.0);
+    }
+
+    #[test]
+    fn frameless_window_size_fits_aspect_within_current_window() {
+        // 横图在方形窗口中：收缩高度贴合 16:9
+        assert_eq!(
+            Viewport::frameless_window_size(1920.0, 1080.0, 800.0, 800.0),
+            (800.0, 450.0)
+        );
+        // 竖图在宽屏窗口中：收缩宽度贴合 9:16
+        assert_eq!(
+            Viewport::frameless_window_size(1080.0, 1920.0, 1240.0, 800.0),
+            (450.0, 800.0)
+        );
+        // 小图在大窗口中：按 1:1 收紧窗口消除黑边
+        assert_eq!(
+            Viewport::frameless_window_size(400.0, 300.0, 1240.0, 780.0),
+            (400.0, 300.0)
+        );
+        // 极小图标：受最小窗口尺寸保护
+        assert_eq!(
+            Viewport::frameless_window_size(16.0, 16.0, 800.0, 600.0),
+            (160.0, 96.0)
+        );
     }
 }

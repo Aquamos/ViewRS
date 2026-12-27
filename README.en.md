@@ -127,13 +127,15 @@
 - **Slideshow, Rename, Clipboard & Trash**: Configurable slideshow interval (`1–10s`, `F5`), double-click top-left filename to rename in-place (full IME support, locks extension), clipboard image copy (`Ctrl/Cmd+C`), and Recycle Bin / Trash removal (`Delete`) with confirmation dialog.
 - **Built-in Light Editor & Visual Drag Crop (`Ctrl/Cmd+E`)**: Real-time preview with interactive drag-to-crop / move box (`Free` / `1:1` / `4:3` / `16:9` / `3:4` / `9:16`), horizontal/vertical flips, 90° rotation, brightness/contrast/saturation, grayscale (alpha-preserving), and invert. Supports one-click Copy and native-format Save (non-destructive copy by default; optional overwrite toggle in Settings).
 - **Batch Format Converter & Resizer (`Ctrl/Cmd+S`)**: Convert `Current / All / Custom` selections to `PNG`, `JPEG` (quality `75–100`), lossless `WebP`, `BMP`, `TIFF`, `ICO`, `QOI`, or `TGA` with aspect-preserving resize presets, direct "Save" to the current folder, Copy, and automatic anti-overwrite renaming.
-- **2-Pane Cell Group Settings Center (`Ctrl/Cmd+,`)**: Persists preferences locally (`settings.ini`) across Appearance, Browsing & Playback (slideshow interval, loop nav, wheel zoom step, transitions, auto-play animations, edit overwrite), Default Apps (per-supported-format icon + switch cells with a **24-hour disk cache** and per-user Windows `HKCU` registration), and About & Updates.
+- **2-Pane Cell Group Settings Center (`Ctrl/Cmd+,`)**: Persists preferences locally (`settings.ini`) across Appearance, Browsing & Playback, Default Apps (per-supported-format icon + switch cells with a **24-hour disk cache** and per-user Windows `HKCU` registration), **Shortcuts** (centralized keyboard & mouse gesture reference with platform-native keycaps), and About & Updates. Includes **4-language live UI switching** (System Auto / 简体中文 / 繁體中文 / English / 日本語), **Startup Window** mode (Remember / Default / Maximized / Fullscreen with multi-display fallback), **Free Image Drag** toggle, and **Middle Click** action (None / 1:1 Toggle / Close Window).
+- **Compact Context Menu & Native "Open With" (`Alt+E` / `⌥E`)**: Right-click the canvas for 4 top quick-action icon buttons (Copy, Rotate Left, Rotate Right, Fit / 1:1 Toggle) plus Frameless Fit, Fullscreen, Info, Edit, **Open With…** (invokes the OS native app chooser), Convert, Print, Reveal in Explorer/Finder, Rename, Trash, and Settings.
+- **Configurable Spring Filmstrip**: Customizable thumbnail count (`5 / 7 / 9 / 11 / 15`) with a frameless floating track and critically-damped spring motion; uses a 0ms thumbnail placeholder when switching to uncached high-res images.
 - **Manual Update Checker & Windows Silent Upgrade**: Zero network activity on startup. Check GitHub Releases manually from Settings → About & Updates (automatically pulls matching `CHANGELOG.md` notes even if GitHub API is rate-limited), displays a live inline download progress bar, verifies **SHA-256** before running any binary, performs one-click silent in-place upgrades with automatic relaunch on Windows, and shows a clean post-update changelog on first launch.
 - **Auto-Dismissing Toasts**: `2.8s` for info, `4.5s` for errors, click or press `Esc` to dismiss, sanitized single-line truncation.
 - **Complete Shortcut Tooltips**: Every top-bar, window-control, and status-bar icon button includes a descriptive tooltip with shortcut hints.
 
-> [!NOTE]
-> The native UI is currently written in **Simplified Chinese**. Community contributions for UI localization are welcome via Issues/PRs.
+> [!TIP]
+> The app UI supports **简体中文**, **繁體中文**, **English**, and **日本語** out of the box (with automatic system locale detection and instant live switching in **Settings → Appearance → Language**).
 
 ## Supported Formats
 
@@ -202,11 +204,13 @@ On macOS, `Ctrl` automatically maps to `Cmd`.
 | **File & Info** | `Ctrl` + `O` / `Ctrl` + `Shift` + `O` | Open image / Open folder |
 | **File & Info** | `Ctrl` + `C` | Copy image to clipboard |
 | **File & Info** | `Ctrl` + `E` | Light editor & visual crop |
+| **File & Info** | `Alt` + `E` (macOS: `⌥E`) | System native "Open With…" chooser |
 | **File & Info** | `Ctrl` + `S` | Export / batch format conversion & resize |
 | **File & Info** | `Ctrl` + `P` | Print preview & batch printing |
-| **File & Info** | `Ctrl` + `,` | Settings center (Appearance / Browsing / Default Apps / Updates) |
-| **File & Info** | Double-click filename | Rename image (preserves extension) |
+| **File & Info** | `Ctrl` + `,` | Settings center (Appearance / Browsing / Default Apps / Shortcuts / Updates) |
+| **File & Info** | Double-click filename / `F2` | Rename image (preserves extension) |
 | **File & Info** | `Delete` | Move to Recycle Bin / Trash (with confirmation) |
+| **Mouse** | Right-click / Middle-click (configurable) | Compact context menu / Middle-click action (default: None) |
 | **Appearance** | `G` / `T` / `L` | Toggle filmstrip / checkerboard / dark-light theme |
 
 ## Building from Source

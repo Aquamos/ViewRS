@@ -31,7 +31,7 @@ description: Design, implement, and review macOS-inspired native motion across V
   - Toast HUD: enters in `~100ms` (`opacity 0→1`, `4px→0` rise), holds for reading (`~2.8s` info / `~4.5s` error), fades out in `~220ms` before clearing.
 
 ## Floating Chrome & Auto-Hide
-- **Asymmetric Timing**: Reveal `120–160ms` ease-out; idle delay follows user setting (`隐藏 / 2秒 / 3秒 / 5秒 / 常驻`), while fullscreen defaults to `3s` auto-hide even if windowed mode is set to `常驻`; hide `260–320ms` ease-out.
+- **Asymmetric Timing**: Reveal `120–160ms` ease-out; idle delay follows user setting (`隐藏 / 2秒 / 3秒 / 5秒 / 常驻`) consistently in both windowed and fullscreen modes; hide `260–320ms` ease-out.
 - **Deadzone & Hover Lock**: Wake auto-hidden chrome/nav buttons only when pointer moves `>= 5px` (accumulated displacement); pause the idle timer while hovering top bar, bottom bar, filmstrip, or nav buttons, while dragging, or while modals/info are open.
 - **Hidden Hygiene**: At `opacity <= 0.01`, stop rendering hidden controls so hit-testing is disabled and idle CPU/GPU drops to `0%`.
 

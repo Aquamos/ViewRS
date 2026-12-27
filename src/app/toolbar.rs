@@ -72,28 +72,6 @@ impl ViewRsApp {
         status_h + filmstrip_h
     }
 
-    /// 返回当前窗口状态下的工具栏/底部操作栏自动隐藏超时：
-    /// - 窗口模式：严格遵循用户配置（隐藏 / 2秒 / 3秒 / 5秒 / 常驻）；
-    /// - 全屏模式：未禁用工具栏时，即使设为「常驻」也默认 3 秒无操作自动淡出。
-    pub(super) fn effective_toolbar_hide_timeout(&self, is_fullscreen: bool) -> Option<Duration> {
-        if self.settings.toolbar_disabled() {
-            return None;
-        }
-        self.settings
-            .toolbar_hide_timeout()
-            .or_else(|| is_fullscreen.then_some(Duration::from_secs(3)))
-    }
-
-    /// 返回当前窗口状态下的左右翻页按钮自动隐藏超时（全屏下若设为常驻同样 3 秒自动淡出）。
-    pub(super) fn effective_nav_hide_timeout(&self, is_fullscreen: bool) -> Option<Duration> {
-        if self.settings.nav_buttons_disabled() {
-            return None;
-        }
-        self.settings
-            .nav_buttons_hide_timeout()
-            .or_else(|| is_fullscreen.then_some(Duration::from_secs(3)))
-    }
-
     pub(super) fn wake_chrome(&mut self, cx: &mut Context<Self>) {
         if self.settings.toolbar_disabled() || self.frameless_fit_mode {
             if self.chrome_visible {
@@ -107,11 +85,7 @@ impl ViewRsApp {
         if was_hidden {
             cx.notify();
         }
-        if self
-            .effective_toolbar_hide_timeout(self.is_fullscreen_cached)
-            .is_none()
-            || self.chrome_hide_timer_active
-        {
+        if self.settings.toolbar_hide_timeout().is_none() || self.chrome_hide_timer_active {
             return;
         }
         self.chrome_hide_timer_active = true;
@@ -125,9 +99,7 @@ impl ViewRsApp {
                             cx.notify();
                             return None;
                         }
-                        let Some(timeout) =
-                            app.effective_toolbar_hide_timeout(app.is_fullscreen_cached)
-                        else {
+                        let Some(timeout) = app.settings.toolbar_hide_timeout() else {
                             app.chrome_visible = true;
                             app.chrome_hide_timer_active = false;
                             return None;
@@ -181,11 +153,7 @@ impl ViewRsApp {
         if was_hidden {
             cx.notify();
         }
-        if self
-            .effective_nav_hide_timeout(self.is_fullscreen_cached)
-            .is_none()
-            || self.nav_hide_timer_active
-        {
+        if self.settings.nav_buttons_hide_timeout().is_none() || self.nav_hide_timer_active {
             return;
         }
         self.nav_hide_timer_active = true;
@@ -199,9 +167,7 @@ impl ViewRsApp {
                             cx.notify();
                             return None;
                         }
-                        let Some(timeout) =
-                            app.effective_nav_hide_timeout(app.is_fullscreen_cached)
-                        else {
+                        let Some(timeout) = app.settings.nav_buttons_hide_timeout() else {
                             app.nav_buttons_visible = true;
                             app.nav_hide_timer_active = false;
                             return None;

@@ -68,7 +68,6 @@ pub struct ViewRsApp {
     chrome_visible: bool,
     chrome_hide_timer_active: bool,
     chrome_hovered: bool,
-    is_fullscreen_cached: bool,
     chrome_fade: FadeState,
     peeking_top_bar: bool,
     frameless_fit_mode: bool,
@@ -205,7 +204,6 @@ impl ViewRsApp {
             chrome_visible: !settings.toolbar_disabled(),
             chrome_hide_timer_active: false,
             chrome_hovered: false,
-            is_fullscreen_cached: false,
             chrome_fade: FadeState::new(if settings.toolbar_disabled() {
                 0.0
             } else {

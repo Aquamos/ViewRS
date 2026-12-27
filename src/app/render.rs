@@ -131,26 +131,9 @@ impl Render for ViewRsApp {
             palette.canvas_bg
         };
 
-        let was_fullscreen = self.is_fullscreen_cached;
-        self.is_fullscreen_cached = is_fullscreen;
-        if is_fullscreen && !was_fullscreen {
-            // 刚切入全屏时立即开始静置倒计时（即使刚点完全屏按钮未挪鼠标也能 3 秒后自动淡出）。
-            self.last_activity = Instant::now();
-            self.chrome_hovered = false;
-            self.nav_hovered = false;
-            self.wake_chrome(cx);
-            self.wake_nav_buttons(cx);
-        } else if !is_fullscreen
-            && was_fullscreen
-            && !self.settings.toolbar_disabled()
-            && self.settings.toolbar_hide_timeout().is_none()
-        {
-            self.chrome_visible = true;
-        }
-
         if self.settings.toolbar_disabled() || self.frameless_fit_mode {
             self.chrome_visible = false;
-        } else if let Some(timeout) = self.effective_toolbar_hide_timeout(is_fullscreen) {
+        } else if let Some(timeout) = self.settings.toolbar_hide_timeout() {
             if self.current_image.is_some()
                 && !self.show_info
                 && !self.has_modal_dialog()
@@ -186,7 +169,7 @@ impl Render for ViewRsApp {
             self.chrome_hovered = false;
         }
 
-        let nav_timeout = self.effective_nav_hide_timeout(is_fullscreen);
+        let nav_timeout = self.settings.nav_buttons_hide_timeout();
         let want_nav_buttons = self.files.len() > 1
             && !self.has_modal_dialog()
             && !self.frameless_fit_mode

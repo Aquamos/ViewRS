@@ -75,7 +75,6 @@ impl ViewRsApp {
                 }
             })
             .detach();
-            return;
         }
 
         #[cfg(not(target_os = "macos"))]

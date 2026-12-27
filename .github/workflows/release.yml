@@ -23,9 +23,9 @@ jobs:
             artifact: windows-x64
           - os: ubuntu-latest
             artifact: linux-x64
-          - os: macos-latest
+          - os: macos-15-intel
             artifact: macos
-            rust_target: x86_64-apple-darwin
+            rust_target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -113,7 +113,7 @@ jobs:
         run: |
           TAG="${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}"
           chmod +x packaging/macos/package-dmg.sh
-          for entry in "arm64:target/release/viewrs" "x64:target/${{ matrix.rust_target }}/release/viewrs"; do
+          for entry in "x64:target/release/viewrs" "arm64:target/${{ matrix.rust_target }}/release/viewrs"; do
             ARCH="${entry%%:*}"
             BIN="${entry#*:}"
             NAME="ViewRS-${TAG}-macos-${ARCH}"

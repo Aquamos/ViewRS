@@ -420,7 +420,7 @@ impl ViewRsApp {
                 div()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child("适合方式"),
+                    .child("缩放方式"),
             )
             .child(
                 div()
@@ -428,7 +428,7 @@ impl ViewRsApp {
                     .gap_2()
                     .child(print_segment_btn(
                         "print-fit-contain",
-                        "完整适合",
+                        "完整适应",
                         settings.fit == print::PrintFit::Contain,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -438,7 +438,7 @@ impl ViewRsApp {
                     ))
                     .child(print_segment_btn(
                         "print-fit-cover",
-                        "填充页面",
+                        "铺满页面",
                         settings.fit == print::PrintFit::Cover,
                         palette,
                         cx.listener(|this, _, _, cx| {

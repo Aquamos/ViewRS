@@ -65,7 +65,7 @@ impl ViewRsApp {
                     .justify_center()
                     .text_xs()
                     .text_color(rgb(palette.text_muted))
-                    .child("正在读取系统文件关联…"),
+                    .child("正在读取关联状态…"),
             );
         } else {
             for (idx, item) in self.assoc_items.iter().enumerate() {
@@ -282,7 +282,7 @@ impl ViewRsApp {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_system_default_apps(cx);
                             }))
-                            .child("系统默认应用…"),
+                            .child("打开系统设置…"),
                     )
                     .child(
                         div()
@@ -325,7 +325,7 @@ impl ViewRsApp {
                             div()
                                 .text_xs()
                                 .text_color(rgb(palette.text_muted))
-                                .child(format!("支持格式 · 已选 {selected_count} / {total}")),
+                                .child(format!("已选 {selected_count} / {total} 项格式")),
                         )
                         .child(
                             div()
@@ -450,7 +450,7 @@ impl ViewRsApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_muted))
-                            .child("更新与配置"),
+                            .child("更新与重置"),
                     )
                     .child(
                         div()

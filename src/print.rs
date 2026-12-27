@@ -132,8 +132,8 @@ impl PrintFit {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Contain => "完整适合",
-            Self::Cover => "填充页面",
+            Self::Contain => "完整适应",
+            Self::Cover => "铺满页面",
         }
     }
 }

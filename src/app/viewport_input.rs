@@ -136,7 +136,7 @@ impl ViewRsApp {
             cx,
         );
         self.maybe_upgrade_proxy_to_full(window, cx);
-        self.show_toast("无边框贴图模式 · 拖动画面移动，按 Esc 退出", true, cx);
+        self.show_toast("无边框贴图 · 拖动移动，按 Esc 退出", true, cx);
         cx.notify();
     }
 
@@ -171,7 +171,7 @@ impl ViewRsApp {
             );
         }
         if show_hint {
-            self.show_toast("已退出无边框贴图模式", false, cx);
+            self.show_toast("已退出贴图模式", false, cx);
         }
         cx.notify();
     }
@@ -385,7 +385,7 @@ impl ViewRsApp {
             self.viewport_size.1,
         );
         self.maybe_upgrade_proxy_to_full(window, cx);
-        self.show_toast("实际尺寸 1:1（再点进入无边框贴图）", false, cx);
+        self.show_toast("实际尺寸 1:1 · 再点进入无边框贴图", false, cx);
         cx.notify();
     }
 
@@ -431,7 +431,7 @@ impl ViewRsApp {
         if self.slideshow_active {
             self.slideshow_active = false;
             self.slideshow_generation = self.slideshow_generation.wrapping_add(1);
-            self.show_toast("已退出幻灯片播放", false, cx);
+            self.show_toast("已停止幻灯片", false, cx);
             return;
         }
         if self.show_print_dialog {
@@ -483,7 +483,7 @@ impl ViewRsApp {
             self.chrome_visible = true;
             self.peeking_top_bar = false;
             self.persist_settings();
-            self.show_toast("已恢复显示工具栏", false, cx);
+            self.show_toast("工具栏已恢复", false, cx);
             cx.notify();
             return;
         }
@@ -626,9 +626,9 @@ impl ViewRsApp {
             let _ = this.update(cx, |app, cx| match result {
                 Ok(()) => {
                     let msg = if target {
-                        "已置顶窗口"
+                        "窗口已置顶"
                     } else {
-                        "已取消窗口置顶"
+                        "已取消置顶"
                     };
                     app.show_toast(msg, false, cx);
                 }

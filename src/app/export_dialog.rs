@@ -20,7 +20,7 @@ impl ViewRsApp {
     pub(super) fn open_export_dialog(&mut self, from_editor: bool, cx: &mut Context<Self>) {
         self.mark_active();
         let Some(image) = self.current_image.as_ref() else {
-            self.show_toast("当前没有可转换的图片", true, cx);
+            self.show_toast("暂无可转换的图片", true, cx);
             return;
         };
         self.export_from_editor = from_editor;
@@ -184,7 +184,7 @@ impl ViewRsApp {
                 self.export_from_editor = false;
                 self.export_show_picker = false;
                 self.export_preview_image = None;
-                self.show_toast("已复制图片到剪贴板", false, cx);
+                self.show_toast("已复制图片", false, cx);
                 cx.notify();
             }
             Err(err) => {
@@ -593,7 +593,7 @@ impl ViewRsApp {
             .as_ref()
             .and_then(|p| p.file_name())
             .and_then(|s| s.to_str())
-            .map_or_else(|| "源文件目录".to_owned(), str::to_owned);
+            .map_or_else(|| "原图目录".to_owned(), str::to_owned);
         left = left.child(
             div()
                 .flex()
@@ -618,7 +618,7 @@ impl ViewRsApp {
                         .gap_2()
                         .child(option_chip(
                             "exp-dir-src",
-                            "原目录",
+                            "同目录",
                             settings.output_dir.is_none(),
                             palette,
                             cx.listener(|this, _, _, cx| {

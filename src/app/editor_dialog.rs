@@ -20,7 +20,7 @@ impl ViewRsApp {
     pub(super) fn open_editor_dialog(&mut self, cx: &mut Context<Self>) {
         self.mark_active();
         let Some(image) = self.load_current_full_image() else {
-            self.show_toast("当前没有可编辑的图片", true, cx);
+            self.show_toast("暂无可编辑的图片", true, cx);
             return;
         };
         let base_rgba = Arc::new(image.to_rgba_image());
@@ -92,7 +92,7 @@ impl ViewRsApp {
                     cx.drop_image(old, None);
                 }
                 self.editor_base_rgba = None;
-                self.show_toast("已复制图片到剪贴板", false, cx);
+                self.show_toast("已复制图片", false, cx);
                 cx.notify();
             }
             Err(err) => {

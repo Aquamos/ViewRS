@@ -738,10 +738,10 @@ impl ViewRsApp {
         self.anim_playing = !self.anim_playing;
         if self.anim_playing {
             self.start_animation_loop(cx);
-            self.show_toast("已继续播放动图", false, cx);
+            self.show_toast("继续播放", false, cx);
         } else {
             self.anim_generation = self.anim_generation.wrapping_add(1);
-            self.show_toast("已暂停动图播放", false, cx);
+            self.show_toast("已暂停", false, cx);
         }
         cx.notify();
     }
@@ -935,7 +935,7 @@ impl ViewRsApp {
         if self.slideshow_active {
             let secs = self.settings.slideshow_interval_secs;
             self.show_toast(
-                format!("已开始幻灯片播放（每 {secs} 秒自动切换，按 F5 或 Esc 停止）"),
+                format!("幻灯片已开始 · 每 {secs} 秒切换，按 Esc 停止"),
                 false,
                 cx,
             );
@@ -954,7 +954,7 @@ impl ViewRsApp {
                                 && app.current_index + 1 >= app.files.len()
                             {
                                 app.slideshow_active = false;
-                                app.show_toast("幻灯片已播放完毕", false, cx);
+                                app.show_toast("幻灯片播放完毕", false, cx);
                                 cx.notify();
                                 return false;
                             }
@@ -969,7 +969,7 @@ impl ViewRsApp {
             })
             .detach();
         } else {
-            self.show_toast("已暂停幻灯片播放", false, cx);
+            self.show_toast("已停止幻灯片", false, cx);
         }
         cx.notify();
     }
@@ -1023,8 +1023,8 @@ impl ViewRsApp {
         }
         self.show_toast(
             match direction {
-                Rotation::Cw90 => "已顺时针旋转 90°",
-                Rotation::Ccw90 => "已逆时针旋转 90°",
+                Rotation::Cw90 => "顺时针旋转 90°",
+                Rotation::Ccw90 => "逆时针旋转 90°",
             },
             false,
             cx,
@@ -1060,7 +1060,7 @@ impl ViewRsApp {
             bytes: Cow::Borrowed(bytes),
         };
         match Clipboard::new().and_then(|mut cb| cb.set_image(img_data)) {
-            Ok(()) => self.show_toast("已复制图片到剪贴板", false, cx),
+            Ok(()) => self.show_toast("已复制图片", false, cx),
             Err(err) => {
                 log::warn!("复制图片到剪贴板失败: {err}");
                 self.show_toast(format!("剪贴板暂不可用：{err}"), true, cx);

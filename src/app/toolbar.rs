@@ -201,9 +201,9 @@ impl ViewRsApp {
             "icons/play.svg"
         };
         let play_tip = if self.slideshow_active {
-            "暂停幻灯片（F5）"
+            "暂停播放（F5）"
         } else {
-            "幻灯片播放（F5）"
+            "幻灯片（F5）"
         };
         let full_icon = if is_fullscreen {
             "icons/minimize.svg"
@@ -232,9 +232,9 @@ impl ViewRsApp {
         #[cfg(not(target_os = "macos"))]
         let print_tip = "打印（Ctrl+P）";
         #[cfg(target_os = "macos")]
-        let edit_tip = "编辑与裁剪（⌘E）";
+        let edit_tip = "编辑（⌘E）";
         #[cfg(not(target_os = "macos"))]
-        let edit_tip = "编辑与裁剪（Ctrl+E）";
+        let edit_tip = "编辑（Ctrl+E）";
         #[cfg(target_os = "macos")]
         let export_tip = "转换格式（⌘S）";
         #[cfg(not(target_os = "macos"))]
@@ -311,7 +311,7 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "fit",
                 "icons/actual-size.svg",
-                "视图模式：适应窗口 / 1:1 / 无边框贴图（0 / 1 / 2，Esc 退出）",
+                "切换视图：适应 / 1:1 / 贴图（0 / 1 / 2）",
                 theme,
                 palette,
                 self.frameless_fit_mode || self.viewport.mode() == FitMode::ActualSize,
@@ -322,7 +322,7 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "info",
                 "icons/info.svg",
-                "图片信息（I / Alt+Enter）",
+                "信息（I）",
                 theme,
                 palette,
                 self.show_info,
@@ -382,7 +382,7 @@ impl ViewRsApp {
             .child(toolbar_icon_button(
                 "trash",
                 "icons/trash-2.svg",
-                "移入回收站（Delete）",
+                "删除（Delete）",
                 theme,
                 palette,
                 false,
@@ -500,7 +500,7 @@ impl ViewRsApp {
             actions = actions.child(
                 div()
                     .id("top-bar-update-btn")
-                    .tooltip(build_tooltip("发现新版本，点击升级", theme))
+                    .tooltip(build_tooltip("发现新版本，点击查看", theme))
                     .h(px(24.0))
                     .px_2p5()
                     .mr_1()
@@ -687,7 +687,7 @@ impl ViewRsApp {
             if tools_at_bottom {
                 format!("播放 · {current}/{total}")
             } else {
-                format!("幻灯片播放 · {current} / {total}")
+                format!("幻灯片 · {current} / {total}")
             }
         } else {
             format!("{current} / {total}")
@@ -916,7 +916,7 @@ impl ViewRsApp {
                         div()
                             .id("zoom-toggle-btn")
                             .tooltip(build_tooltip(
-                                "切换视图：适应窗口 / 1:1 / 无边框贴图（0 / 1 / 2）",
+                                "切换视图：适应 / 1:1 / 贴图（0 / 1 / 2）",
                                 self.theme,
                             ))
                             .h(px(28.0))
@@ -1282,7 +1282,7 @@ impl ViewRsApp {
             && image.is_animated()
         {
             panel = panel.child(info_row(
-                "动图帧数",
+                "帧数",
                 &format!("{} 帧", image.frame_count()),
                 palette,
             ));
@@ -1307,7 +1307,7 @@ impl ViewRsApp {
             panel = panel.child(info_row("拍摄时间", taken_at, palette));
         }
         if let Some(ref orientation) = meta.orientation {
-            panel = panel.child(info_row("原始方向", orientation, palette));
+            panel = panel.child(info_row("方向", orientation, palette));
         }
         if let Some(ref software) = meta.software {
             panel = panel.child(info_row("软件", software, palette));
@@ -1338,7 +1338,7 @@ impl ViewRsApp {
                     .hover(move |style| style.bg(rgb(palette.hover_bg)))
                     .on_click(
                         cx.listener(move |this, _, _, cx| match open_map_url(&map_url) {
-                            Ok(()) => this.show_toast("已在浏览器中打开地图位置", false, cx),
+                            Ok(()) => this.show_toast("已在浏览器打开地图", false, cx),
                             Err(err) => this.show_toast(err, true, cx),
                         }),
                     )

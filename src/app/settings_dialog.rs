@@ -109,7 +109,7 @@ impl ViewRsApp {
             .as_ref()
             .map_or(updater::RELEASES_PAGE, |u| u.release_url.as_str());
         match open_map_url(url) {
-            Ok(()) => self.show_toast("已在浏览器中打开下载页面", false, cx),
+            Ok(()) => self.show_toast("已在浏览器打开下载页", false, cx),
             Err(err) => self.show_toast(err, true, cx),
         }
     }
@@ -317,23 +317,17 @@ impl ViewRsApp {
                             let auto_opened = false;
                             if auto_opened {
                                 format!(
-                                    "已注册 {} 项并打开系统默认应用（{} 项待确认，切换后点「刷新」）",
-                                    report.registered_count,
+                                    "已打开系统设置，请确认 {} 项后点「刷新」",
                                     report.needs_os_confirm_count
                                 )
                             } else {
                                 format!(
-                                    "已应用 {} 项（{} 项已设为默认，{} 项请在「系统默认应用」中确认）",
-                                    report.registered_count,
-                                    report.immediate_default_count,
-                                    report.needs_os_confirm_count
+                                    "已生效 {} 项，另有 {} 项需在系统设置中确认",
+                                    report.immediate_default_count, report.needs_os_confirm_count
                                 )
                             }
                         } else {
-                            format!(
-                                "已将 {} 项格式设为 ViewRS 默认打开",
-                                report.immediate_default_count
-                            )
+                            format!("已将 {} 项设为默认打开", report.immediate_default_count)
                         };
                         app.assoc_notice = Some(msg.clone());
                         app.show_toast(msg, false, cx);

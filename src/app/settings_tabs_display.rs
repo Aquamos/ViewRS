@@ -37,7 +37,7 @@ impl ViewRsApp {
         for (i, &secs) in TOOLBAR_HIDE_OPTIONS.iter().enumerate() {
             let selected = self.settings.toolbar_hide_secs == secs;
             let label = if secs == TOOLBAR_HIDE_OFF {
-                "不显示".to_owned()
+                "隐藏".to_owned()
             } else if secs == 0 {
                 "常驻".to_owned()
             } else {
@@ -82,7 +82,7 @@ impl ViewRsApp {
                             this.chrome_visible = false;
                             this.peeking_top_bar = false;
                             this.show_toast(
-                                "已隐藏工具栏 · 移至顶部边缘临时呼出，按 Esc 恢复",
+                                "工具栏已隐藏 · 移至顶部边缘呼出，按 Esc 恢复",
                                 true,
                                 cx,
                             );
@@ -105,7 +105,7 @@ impl ViewRsApp {
         for (i, &secs) in NAV_BUTTONS_HIDE_OPTIONS.iter().enumerate() {
             let selected = self.settings.nav_buttons_hide_secs == secs;
             let label = if secs == NAV_BUTTONS_OFF {
-                "不显示".to_owned()
+                "隐藏".to_owned()
             } else if secs == 0 {
                 "常驻".to_owned()
             } else {
@@ -165,7 +165,7 @@ impl ViewRsApp {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(palette.text_muted))
-                        .child("界面外观"),
+                        .child("外观"),
                 )
                 .child(
                     div()
@@ -346,7 +346,13 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("底部缩略图栏"),
+                                                .child("缩略图"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(palette.text_muted))
+                                                .child("G"),
                                         ),
                                 )
                                 .child(switch_pill(
@@ -568,7 +574,7 @@ impl ViewRsApp {
                                                 .text_xs()
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(rgb(palette.text_primary))
-                                                .child("左右切换按钮"),
+                                                .child("翻页按钮"),
                                         ),
                                 )
                                 .child(nav_chips),
@@ -799,7 +805,7 @@ impl ViewRsApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_muted))
-                            .child("翻图与缩放"),
+                            .child("浏览与缩放"),
                     )
                     .child(
                         div()
@@ -833,7 +839,7 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("首尾循环翻图"),
+                                                    .child("循环浏览"),
                                             ),
                                     )
                                     .child(switch_pill(
@@ -947,7 +953,7 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("滚轮缩放步进"),
+                                                    .child("缩放幅度"),
                                             ),
                                     )
                                     .child(zoom_chips),
@@ -976,7 +982,7 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("切图过渡动画"),
+                                                    .child("切换动画"),
                                             ),
                                     )
                                     .child(trans_chips),
@@ -1026,7 +1032,7 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("动图自动播放"),
+                                                    .child("自动播放"),
                                             ),
                                     )
                                     .child(switch_pill(
@@ -1053,7 +1059,7 @@ impl ViewRsApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.text_muted))
-                            .child("编辑保存"),
+                            .child("编辑"),
                     )
                     .child(
                         div()
@@ -1085,7 +1091,7 @@ impl ViewRsApp {
                                                     .text_xs()
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(rgb(palette.text_primary))
-                                                    .child("保存时覆盖原图"),
+                                                    .child("直接覆盖原图"),
                                             ),
                                     )
                                     .child(switch_pill(

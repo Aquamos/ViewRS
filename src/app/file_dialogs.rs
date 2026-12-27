@@ -59,11 +59,7 @@ impl ViewRsApp {
                     }
                     self.load_current_image(true, None, cx);
                 }
-                self.show_toast(
-                    format!("已将「{name}」移入系统回收站，可在回收站中还原"),
-                    false,
-                    cx,
-                );
+                self.show_toast(format!("已移入回收站：{name}"), false, cx);
             }
             Err(err) => {
                 self.show_toast(format!("移入回收站失败：{err}"), true, cx);
@@ -126,7 +122,7 @@ impl ViewRsApp {
             matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()
         }) || trimmed.ends_with('.')
         {
-            self.rename_error = Some("文件名不能包含非法字符或以小数点结尾".to_owned());
+            self.rename_error = Some("文件名包含非法字符，或不能以 \".\" 结尾".to_owned());
             cx.notify();
             return;
         }
@@ -370,7 +366,7 @@ impl ViewRsApp {
                         div()
                             .text_xs()
                             .text_color(rgb(palette.text_primary))
-                            .child(format!("确定将「{file_name}」移入系统回收站？")),
+                            .child(format!("将「{file_name}」移入回收站？")),
                     )
                     .child(
                         div()

@@ -1,13 +1,13 @@
 //! 顶栏 / 底栏工具条、缩略图胶片栏、EXIF 信息浮层与自动隐藏调度。
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arboard::Clipboard;
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement, ScrollDelta, ScrollEvent, StatefulInteractiveElement, Styled,
-    Window, WindowControlArea, div, img, px, rgb, svg,
+    MouseDownEvent, ObjectFit, ParentElement, ScrollDelta, ScrollEvent, StatefulInteractiveElement,
+    Styled, StyledImage, Window, WindowControlArea, div, img, px, rgb, svg,
 };
 
 use super::ViewRsApp;
@@ -65,7 +65,7 @@ impl ViewRsApp {
         let status_h = if has_bottom_bar { 40.0 } else { 0.0 };
         let filmstrip_h = if !self.files.is_empty() && self.show_filmstrip && self.files.len() >= 2
         {
-            64.0
+            76.0
         } else {
             0.0
         };
@@ -979,32 +979,205 @@ impl ViewRsApp {
             .child(right_group)
     }
 
+    /// 仿 macOS 临界阻尼二阶弹簧推进缩略图焦点位置（速度连续、起停柔和、连按切图自然保留惯性）。
+    pub(super) fn advance_filmstrip_animation(&mut self, window: &mut Window) {
+        const STIFFNESS: f32 = 240.0;
+        const DAMPING: f32 = 31.0; // ~2 * sqrt(240)，临界阻尼无生硬过冲
+
+        let target = self.current_index as f32;
+        let delta = target - self.filmstrip_anim_pos;
+        if delta.abs() < 0.0015 && self.filmstrip_anim_vel.abs() < 0.01 {
+            self.filmstrip_anim_pos = target;
+            self.filmstrip_anim_vel = 0.0;
+            self.filmstrip_anim_last_tick = None;
+            return;
+        }
+        // 大跨度跳转（如 Home / End 或点击远处缩略图）时收敛起点到目标 3 格内再柔和滑入。
+        if delta.abs() > 4.5 {
+            self.filmstrip_anim_pos = target - delta.signum() * 3.0;
+            self.filmstrip_anim_vel = delta.signum() * 4.0;
+        }
+        let now = Instant::now();
+        let total_dt = self
+            .filmstrip_anim_last_tick
+            .map(|t| t.elapsed().as_secs_f32().clamp(0.001, 0.04))
+            .unwrap_or(1.0 / 60.0);
+        self.filmstrip_anim_last_tick = Some(now);
+
+        // 两步半隐式欧拉积分，保证 60Hz / 120Hz / 144Hz 帧率下弹簧手感完全一致。
+        let substeps: usize = if total_dt > 0.012 { 2 } else { 1 };
+        let step_dt = total_dt / substeps as f32;
+        for _ in 0..substeps {
+            let displacement = self.filmstrip_anim_pos - target;
+            let accel = -STIFFNESS * displacement - DAMPING * self.filmstrip_anim_vel;
+            self.filmstrip_anim_vel += accel * step_dt;
+            self.filmstrip_anim_pos += self.filmstrip_anim_vel * step_dt;
+        }
+
+        if (target - self.filmstrip_anim_pos).abs() < 0.0015 && self.filmstrip_anim_vel.abs() < 0.01
+        {
+            self.filmstrip_anim_pos = target;
+            self.filmstrip_anim_vel = 0.0;
+            self.filmstrip_anim_last_tick = None;
+        } else {
+            window.request_animation_frame();
+        }
+    }
+
     pub(super) fn render_filmstrip(
         &self,
         palette: ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        const THUMB_W: f32 = 64.0;
-        const THUMB_GAP: f32 = 6.0;
-        const STRIP_PAD: f32 = 12.0;
+        // 仿 macOS Photos 缩略图条：连续亚像素滑动轨道 + 临界阻尼弹簧 + 选中放大呼吸间距 + 边缘淡入淡出。
+        const NORMAL_W: f32 = 36.0;
+        const NORMAL_H: f32 = 38.0;
+        const ACTIVE_W: f32 = 64.0;
+        const ACTIVE_H: f32 = 52.0;
+        const ACTIVE_BREATHE_MX: f32 = 6.0;
+        const THUMB_GAP: f32 = 4.0;
+        const STRIP_PAD_X: f32 = 10.0;
+        const INNER_H: f32 = 62.0;
+        const ACTIVE_EXTRA_W: f32 = (ACTIVE_W - NORMAL_W) + ACTIVE_BREATHE_MX * 2.0;
 
-        let max_strip_w = (self.viewport_size.0 - 64.0).clamp(240.0, 760.0);
-        let max_visible = (((max_strip_w - STRIP_PAD + THUMB_GAP) / (THUMB_W + THUMB_GAP)).floor()
-            as usize)
-            .max(3);
         let total = self.files.len();
-        let (start, end) = if total <= max_visible {
-            (0, total)
+        let max_strip_w = (self.viewport_size.0 - 64.0).clamp(240.0, 860.0);
+        let max_for_window = (((max_strip_w - STRIP_PAD_X * 2.0 - ACTIVE_EXTRA_W + THUMB_GAP)
+            / (NORMAL_W + THUMB_GAP))
+            .floor() as usize)
+            .max(3);
+        let configured = usize::from(self.settings.filmstrip_count.clamp(3, 25));
+        let visible_count = configured.min(max_for_window).min(total).max(1);
+
+        let inner_w = visible_count as f32 * NORMAL_W
+            + visible_count.saturating_sub(1) as f32 * THUMB_GAP
+            + ACTIVE_EXTRA_W;
+
+        // 连续相机焦点（两端贴边锁定，中间段与弹簧焦点完全同步亚像素滑动，彻底消除整数跳格）。
+        let (render_start, render_end, cam_pos) = if total <= visible_count {
+            (0, total, (total as f32 - 1.0) * 0.5)
         } else {
-            let half = max_visible / 2;
-            let mut s = self.current_index.saturating_sub(half);
-            if s + max_visible > total {
-                s = total.saturating_sub(max_visible);
-            }
-            (s, (s + max_visible).min(total))
+            let half = (visible_count as f32 - 1.0) * 0.5;
+            let cam = self
+                .filmstrip_anim_pos
+                .clamp(half, (total as f32 - 1.0) - half);
+            let overscan = (visible_count / 2) + 3;
+            let s = (cam.floor() as isize - overscan as isize).max(0) as usize;
+            let e = (cam.ceil() as isize + overscan as isize + 1).min(total as isize) as usize;
+            (s, e, cam)
         };
 
-        let mut strip = div()
+        struct SlotLayout {
+            idx: usize,
+            x: f32,
+            center_x: f32,
+            w: f32,
+            h: f32,
+            radius: f32,
+            opacity: f32,
+            focus_t: f32,
+        }
+
+        let mut slots = Vec::with_capacity(render_end.saturating_sub(render_start));
+        let mut cursor_x = 0.0_f32;
+        for idx in render_start..render_end {
+            let dist = (idx as f32 - self.filmstrip_anim_pos).abs();
+            let u = (1.0 - dist).clamp(0.0, 1.0);
+            let t = u * u * (3.0 - 2.0 * u);
+            let n = (1.0 - dist / 1.75).clamp(0.0, 1.0);
+            let near = n * n * (3.0 - 2.0 * n);
+            let neighbor_wave = (near - t).max(0.0);
+
+            let w = NORMAL_W + (ACTIVE_W - NORMAL_W) * t;
+            let h = NORMAL_H + (ACTIVE_H - NORMAL_H) * t + 3.0 * neighbor_wave;
+            let side_mx = ACTIVE_BREATHE_MX * t;
+            let x = cursor_x + side_mx;
+            let center_x = x + w * 0.5;
+            cursor_x += w + side_mx * 2.0 + THUMB_GAP;
+
+            slots.push(SlotLayout {
+                idx,
+                x,
+                center_x,
+                w,
+                h,
+                radius: 4.5 + 2.5 * t,
+                opacity: 0.66 + 0.16 * neighbor_wave + 0.34 * t,
+                focus_t: t,
+            });
+        }
+        let track_total_w = (cursor_x - THUMB_GAP).max(0.0);
+
+        let track_left = if total <= visible_count {
+            (inner_w - track_total_w) * 0.5
+        } else {
+            let lo_idx = (cam_pos.floor() as usize).clamp(render_start, render_end - 1);
+            let hi_idx = (cam_pos.ceil() as usize).clamp(render_start, render_end - 1);
+            let frac = (cam_pos - cam_pos.floor()).clamp(0.0, 1.0);
+            let lo_cx = slots[lo_idx - render_start].center_x;
+            let hi_cx = slots[hi_idx - render_start].center_x;
+            let cam_x = lo_cx + (hi_cx - lo_cx) * frac;
+            (inner_w * 0.5 - cam_x).clamp(inner_w - track_total_w, 0.0)
+        };
+
+        let mut track = div()
+            .relative()
+            .w(px(inner_w))
+            .h(px(INNER_H))
+            .overflow_hidden();
+
+        for slot in slots {
+            let left_x = slot.x + track_left;
+            let right_x = left_x + slot.w;
+            if right_x <= 0.0 || left_x >= inner_w {
+                continue;
+            }
+            let edge_fade = (right_x / (slot.w * 0.8))
+                .min((inner_w - left_x) / (slot.w * 0.8))
+                .clamp(0.0, 1.0);
+            let final_opacity = slot.opacity * edge_fade;
+
+            let path = &self.files[slot.idx];
+            let thumb = self.thumbs.get(path).or_else(|| {
+                self.cache
+                    .get_rotated(path, 0)
+                    .map(|d| Arc::clone(&d.render_image))
+            });
+            let idx = slot.idx;
+            let ring_alpha = (slot.focus_t * 255.0).round().clamp(0.0, 255.0) as u32;
+            let ring_color = gpui::rgba((palette.accent << 8) | ring_alpha);
+            let mut item = div()
+                .id(("thumb", idx))
+                .absolute()
+                .left(px(left_x))
+                .top(px((INNER_H - slot.h) * 0.5))
+                .w(px(slot.w))
+                .h(px(slot.h))
+                .rounded(px(slot.radius))
+                .overflow_hidden()
+                .cursor_pointer()
+                .bg(rgb(palette.checker_bg))
+                .opacity(final_opacity)
+                .border_2()
+                .border_color(ring_color)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.jump_to_index(idx, cx);
+                }));
+
+            if slot.focus_t > 0.5 {
+                item = item.shadow_md();
+            } else {
+                item = item.shadow_sm().hover(|s| s.opacity(0.95));
+            }
+
+            if let Some(render_image) = thumb {
+                item = item.child(img(render_image).size_full().object_fit(ObjectFit::Cover));
+            }
+
+            track = track.child(item);
+        }
+
+        div()
             .id("filmstrip")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
@@ -1020,54 +1193,11 @@ impl ViewRsApp {
                 }
             }))
             .absolute()
-            .bottom(px(48.0))
-            .max_w(px(max_strip_w))
-            .p(px(6.0))
+            .bottom(px(46.0))
+            .h(px(INNER_H))
             .flex()
             .items_center()
-            .gap(px(THUMB_GAP))
-            .rounded_xl()
-            .bg(rgb(palette.surface_bg))
-            .border_1()
-            .border_color(rgb(palette.border_color))
-            .overflow_hidden();
-
-        for (idx, path) in self.files.iter().enumerate().take(end).skip(start) {
-            let is_active = idx == self.current_index;
-            let border_color = if is_active {
-                palette.accent
-            } else {
-                palette.border_color
-            };
-            let thumb = self.thumbs.get(path).or_else(|| {
-                self.cache
-                    .get_rotated(path, 0)
-                    .map(|d| Arc::clone(&d.render_image))
-            });
-
-            let mut item = div()
-                .id(("thumb", idx))
-                .w(px(THUMB_W))
-                .h(px(44.0))
-                .flex_shrink_0()
-                .rounded(px(6.0))
-                .overflow_hidden()
-                .cursor_pointer()
-                .bg(rgb(palette.checker_bg))
-                .border_2()
-                .border_color(rgb(border_color))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.jump_to_index(idx, cx);
-                }));
-
-            if let Some(render_image) = thumb {
-                item = item.child(img(render_image).size_full());
-            }
-
-            strip = strip.child(item);
-        }
-
-        strip
+            .child(track)
     }
 
     pub(super) fn render_info_overlay(

@@ -14,6 +14,8 @@ use std::time::Duration;
 pub const SLIDESHOW_INTERVAL_OPTIONS: &[u64] = &[1, 2, 3, 5, 8, 10];
 /// 可选的滚轮缩放步进百分比（`12` 表示每次 `1.12×`）。
 pub const WHEEL_ZOOM_OPTIONS: &[u8] = &[10, 12, 20, 25];
+/// 可选的缩略图同时显示数量（奇数，保证当前图片对称居中）。
+pub const FILMSTRIP_COUNT_OPTIONS: &[u8] = &[5, 7, 9, 11, 15];
 /// 工具栏「不显示」哨兵值（持久化为 `toolbar_hide_secs=off`）。
 pub const TOOLBAR_HIDE_OFF: u64 = u64::MAX;
 /// 可选的工具栏显示策略（窗口与全屏统一生效：`TOOLBAR_HIDE_OFF` 表示不显示，`0` 表示常驻）。
@@ -175,8 +177,10 @@ pub struct AppSettings {
     pub dark_theme: bool,
     /// 是否显示透明棋盘格底纹。
     pub show_checkerboard: bool,
-    /// 启动或打开目录时是否默认展开底部缩略图栏。
+    /// 启动或打开目录时是否默认展开缩略图栏。
     pub show_filmstrip: bool,
+    /// 缩略图栏同时显示的缩略图数量（默认 7 张）。
+    pub filmstrip_count: u8,
     /// 幻灯片自动切换间隔（秒）。
     pub slideshow_interval_secs: u64,
     /// 翻图到达首尾时是否循环切换。
@@ -207,6 +211,7 @@ impl Default for AppSettings {
             dark_theme: true,
             show_checkerboard: false,
             show_filmstrip: false,
+            filmstrip_count: 7,
             slideshow_interval_secs: 3,
             loop_navigation: true,
             wheel_zoom_percent: 12,
@@ -285,6 +290,7 @@ impl AppSettings {
              dark_theme={}\n\
              show_checkerboard={}\n\
              show_filmstrip={}\n\
+             filmstrip_count={}\n\
              slideshow_interval_secs={}\n\
              loop_navigation={}\n\
              wheel_zoom_percent={}\n\
@@ -299,6 +305,7 @@ impl AppSettings {
             self.dark_theme,
             self.show_checkerboard,
             self.show_filmstrip,
+            self.filmstrip_count,
             self.slideshow_interval_secs,
             self.loop_navigation,
             self.wheel_zoom_percent,
@@ -342,6 +349,11 @@ impl AppSettings {
                 "show_filmstrip" => {
                     if let Ok(b) = val.parse::<bool>() {
                         s.show_filmstrip = b;
+                    }
+                }
+                "filmstrip_count" => {
+                    if let Ok(n) = val.parse::<u8>() {
+                        s.filmstrip_count = n.clamp(3, 25);
                     }
                 }
                 "slideshow_interval_secs" => {
@@ -481,6 +493,7 @@ mod tests {
             dark_theme: false,
             show_checkerboard: true,
             show_filmstrip: true,
+            filmstrip_count: 9,
             slideshow_interval_secs: 8,
             loop_navigation: false,
             wheel_zoom_percent: 20,
@@ -529,10 +542,11 @@ mod tests {
     #[test]
     fn invalid_values_fall_back_safely() {
         let parsed = AppSettings::from_ini(
-            "slideshow_interval_secs=999\nwheel_zoom_percent=1\nunknown=abc\n",
+            "slideshow_interval_secs=999\nwheel_zoom_percent=1\nfilmstrip_count=99\nunknown=abc\n",
         );
         assert_eq!(parsed.slideshow_interval_secs, 60);
         assert_eq!(parsed.wheel_zoom_percent, 5);
+        assert_eq!(parsed.filmstrip_count, 25);
         assert!(parsed.dark_theme);
     }
 }

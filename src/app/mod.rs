@@ -76,6 +76,9 @@ pub struct ViewRsApp {
     transition_start: Option<Instant>,
     transition_dir: i8,
     transition_prev: Option<TransitionPrev>,
+    filmstrip_anim_pos: f32,
+    filmstrip_anim_vel: f32,
+    filmstrip_anim_last_tick: Option<Instant>,
     last_activity: Instant,
     is_dragging: bool,
     last_mouse_pos: Option<Point<Pixels>>,
@@ -199,6 +202,9 @@ impl ViewRsApp {
             transition_start: None,
             transition_dir: 0,
             transition_prev: None,
+            filmstrip_anim_pos: 0.0,
+            filmstrip_anim_vel: 0.0,
+            filmstrip_anim_last_tick: None,
             last_activity: Instant::now(),
             is_dragging: false,
             last_mouse_pos: None,
@@ -289,6 +295,9 @@ impl ViewRsApp {
             // 1) 零等待首帧秒开：直接加载当前打开的图片，不受目录文件数量影响。
             self.files = vec![target_path.clone()];
             self.current_index = 0;
+            self.filmstrip_anim_pos = 0.0;
+            self.filmstrip_anim_vel = 0.0;
+            self.filmstrip_anim_last_tick = None;
             self.rotation_turns = 0;
             self.clear_toast(cx);
             self.mark_active();
@@ -308,6 +317,9 @@ impl ViewRsApp {
                         Ok((files, index)) if !files.is_empty() => {
                             app.files = files;
                             app.current_index = index;
+                            app.filmstrip_anim_pos = index as f32;
+                            app.filmstrip_anim_vel = 0.0;
+                            app.filmstrip_anim_last_tick = None;
                             app.trigger_directional_preload();
                             if app.show_filmstrip && app.files.len() >= 2 {
                                 app.thumb_loader.schedule(&app.files, app.current_index);
@@ -342,6 +354,9 @@ impl ViewRsApp {
                     Ok((files, index)) => {
                         app.files = files;
                         app.current_index = index;
+                        app.filmstrip_anim_pos = index as f32;
+                        app.filmstrip_anim_vel = 0.0;
+                        app.filmstrip_anim_last_tick = None;
                         app.rotation_turns = 0;
                         app.load_current_image(true, None, cx);
                         if app.show_filmstrip && app.files.len() >= 2 {

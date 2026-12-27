@@ -650,12 +650,21 @@ impl Render for ViewRsApp {
         if self.should_show_chrome() {
             canvas = canvas.child(self.render_top_bar(palette, window.is_fullscreen(), cx));
             if !self.files.is_empty() && self.show_filmstrip && self.files.len() >= 2 {
+                self.advance_filmstrip_animation(window);
                 canvas = canvas.child(self.render_filmstrip(palette, cx));
+            } else {
+                self.filmstrip_anim_pos = self.current_index as f32;
+                self.filmstrip_anim_vel = 0.0;
+                self.filmstrip_anim_last_tick = None;
             }
             if !self.files.is_empty() || self.settings.toolbar_position == ToolbarPosition::Bottom {
                 canvas =
                     canvas.child(self.render_bottom_progress(palette, window.is_fullscreen(), cx));
             }
+        } else {
+            self.filmstrip_anim_pos = self.current_index as f32;
+            self.filmstrip_anim_vel = 0.0;
+            self.filmstrip_anim_last_tick = None;
         }
 
         if self.show_info && self.metadata.is_some() {

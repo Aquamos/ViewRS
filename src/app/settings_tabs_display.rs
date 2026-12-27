@@ -9,8 +9,9 @@ use super::ViewRsApp;
 use super::theme::{ThemeMode, ThemePalette};
 use super::widgets::{settings_cell_divider, settings_switch_pill};
 use crate::settings::{
-    NAV_BUTTONS_HIDE_OPTIONS, NAV_BUTTONS_OFF, SLIDESHOW_INTERVAL_OPTIONS, TOOLBAR_HIDE_OFF,
-    TOOLBAR_HIDE_OPTIONS, ToolbarPosition, TransitionMode, WHEEL_ZOOM_OPTIONS, WheelAction,
+    FILMSTRIP_COUNT_OPTIONS, NAV_BUTTONS_HIDE_OPTIONS, NAV_BUTTONS_OFF, SLIDESHOW_INTERVAL_OPTIONS,
+    TOOLBAR_HIDE_OFF, TOOLBAR_HIDE_OPTIONS, ToolbarPosition, TransitionMode, WHEEL_ZOOM_OPTIONS,
+    WheelAction,
 };
 
 impl ViewRsApp {
@@ -362,6 +363,82 @@ impl ViewRsApp {
                                         cx.notify();
                                     },
                                 )),
+                        )
+                        .child(cell_divider())
+                        .child(
+                            div()
+                                .h(px(48.0))
+                                .px_4()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .child(
+                                            svg()
+                                                .path("icons/images.svg")
+                                                .size(px(15.0))
+                                                .text_color(rgb(palette.text_muted)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(palette.text_primary))
+                                                .child("缩略图数量"),
+                                        ),
+                                )
+                                .child({
+                                    let mut count_chips = div().flex().items_center().gap_1p5();
+                                    for (i, &count) in FILMSTRIP_COUNT_OPTIONS.iter().enumerate() {
+                                        let selected = self.settings.filmstrip_count == count;
+                                        count_chips = count_chips.child(
+                                            div()
+                                                .id(("settings-filmstrip-count", i))
+                                                .h(px(26.0))
+                                                .px_2p5()
+                                                .rounded_md()
+                                                .border_1()
+                                                .border_color(rgb(if selected {
+                                                    palette.accent
+                                                } else {
+                                                    palette.border_color
+                                                }))
+                                                .bg(rgb(if selected {
+                                                    palette.active_bg
+                                                } else {
+                                                    palette.canvas_bg
+                                                }))
+                                                .text_xs()
+                                                .text_color(rgb(if selected {
+                                                    palette.accent
+                                                } else {
+                                                    palette.text_primary
+                                                }))
+                                                .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .hover(move |s| {
+                                                    if selected {
+                                                        s
+                                                    } else {
+                                                        s.bg(rgb(palette.hover_bg))
+                                                    }
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.settings.filmstrip_count = count;
+                                                    this.persist_settings();
+                                                    cx.notify();
+                                                }))
+                                                .child(format!("{count}张")),
+                                        );
+                                    }
+                                    count_chips
+                                }),
                         )
                         .child(cell_divider())
                         .child(

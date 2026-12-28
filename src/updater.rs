@@ -1,7 +1,7 @@
 //! 内置自动更新检查与 Windows 一键静默升级模块（零新增 Cargo 依赖）。
 //!
-//! - 通过系统自带 `curl`（原生 TLS、零 shell 字符串拼接）优先请求 Cloudflare 边缘缓存更新源，
-//!   不可达或解析失败时自动回退至 GitHub Releases（重定向探测 + API / `CHANGELOG.md`）。
+//! - 通过系统自带 `curl`（原生 TLS、零 shell 字符串拼接）优先请求 GitHub Releases，
+//!   不可达或超时时自动回退至 Cloudflare 边缘缓存更新源（节省免费额度）。
 //! - 内置纯 Rust FIPS 180-4 SHA-256 实现，升级包在启动前强制校验 `.sha256`。
 //! - Windows 安装版通过 Inno Setup `/VERYSILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART /CURRENTUSER /AUTOUPDATE`
 //!   实现覆盖升级并自动重启；macOS / Linux 校验或引导打开对应 Release 下载页面。
@@ -153,9 +153,9 @@ pub fn is_trusted_update_url(url: &str) -> bool {
 
 /// 检查是否存在比 `CURRENT_VERSION` 更高的正式版本。
 ///
-/// 策略：
-/// 1. 优先请求 Cloudflare 边缘缓存源（`dl.942159879.xyz/latest.json`，5 分钟缓存，国内高速无 API 限流）；
-/// 2. 失败时自动回退到 GitHub Releases 重定向探测 + REST API / `CHANGELOG.md`。
+/// 策略（节省 Cloudflare 免费额度）：
+/// 1. 优先请求 GitHub Releases（短超时重定向探测 + REST API / `CHANGELOG.md`）；
+/// 2. 仅当 GitHub 不可达、超时或解析失败时，自动回退到 Cloudflare 边缘缓存源（`dl.942159879.xyz/latest.json`）。
 pub fn check_for_updates() -> Result<Option<UpdateInfo>, String> {
     let current = SemVer::parse(CURRENT_VERSION).unwrap_or(SemVer {
         major: 0,
@@ -163,38 +163,40 @@ pub fn check_for_updates() -> Result<Option<UpdateInfo>, String> {
         patch: 0,
     });
 
-    if let Ok(body) = curl_get_text(CF_LATEST_JSON)
-        && let Some(cf_info) = parse_mirror_latest_json(&body)
-        && let Some(remote) = SemVer::parse(&cf_info.tag_name)
+    if let Ok(primary) = check_latest_via_web_redirect()
+        && let Some(remote) = SemVer::parse(&primary.tag_name)
     {
-        return Ok((remote > current).then_some(cf_info));
+        if remote <= current {
+            return Ok(None);
+        }
+        if let Some(api_info) = curl_get_text(LATEST_RELEASE_API)
+            .ok()
+            .and_then(|body| parse_latest_release(&body))
+            && api_info.tag_name == primary.tag_name
+        {
+            return Ok(Some(api_info));
+        }
+        let mut primary = primary;
+        let raw_changelog_url = format!(
+            "https://raw.githubusercontent.com/{GITHUB_REPO}/{}/CHANGELOG.md",
+            primary.tag_name
+        );
+        if let Ok(md) = curl_get_text(&raw_changelog_url)
+            && let Some(section) = extract_changelog_section(&md, &primary.tag_name)
+        {
+            primary.notes = section;
+        }
+        return Ok(Some(primary));
     }
 
-    let fallback = check_latest_via_web_redirect()?;
-    let Some(remote) = SemVer::parse(&fallback.tag_name) else {
+    let body = curl_get_text(CF_LATEST_JSON)?;
+    let Some(cf_info) = parse_mirror_latest_json(&body) else {
+        return Err("检查更新失败：未能解析更新信息".to_owned());
+    };
+    let Some(remote) = SemVer::parse(&cf_info.tag_name) else {
         return Ok(None);
     };
-    if remote <= current {
-        return Ok(None);
-    }
-    if let Some(api_info) = curl_get_text(LATEST_RELEASE_API)
-        .ok()
-        .and_then(|body| parse_latest_release(&body))
-        && api_info.tag_name == fallback.tag_name
-    {
-        return Ok(Some(api_info));
-    }
-    let mut fallback = fallback;
-    let raw_changelog_url = format!(
-        "https://raw.githubusercontent.com/{GITHUB_REPO}/{}/CHANGELOG.md",
-        fallback.tag_name
-    );
-    if let Ok(md) = curl_get_text(&raw_changelog_url)
-        && let Some(section) = extract_changelog_section(&md, &fallback.tag_name)
-    {
-        fallback.notes = section;
-    }
-    Ok(Some(fallback))
+    Ok((remote > current).then_some(cf_info))
 }
 
 /// 解析 Cloudflare 镜像 `latest.json` 并构造当前平台附件直链。
@@ -585,18 +587,32 @@ pub fn download_and_verify_update(
     let dest_path = dest_dir.join(safe_name);
     let _ = fs::remove_file(&dest_path);
 
-    let github_sha_fallback = format!(
+    let github_sha_url = format!(
         "https://github.com/{GITHUB_REPO}/releases/download/{}/{}",
         info.tag_name, sha_asset.name
     );
-    let github_installer_fallback = format!(
+    let github_installer_url = format!(
         "https://github.com/{GITHUB_REPO}/releases/download/{}/{}",
         info.tag_name, installer.name
     );
+    let cf_sha_fallback = format!(
+        "{CF_MIRROR_BASE}/releases/{}/{}",
+        info.tag_name, sha_asset.name
+    );
+    let cf_installer_fallback = format!(
+        "{CF_MIRROR_BASE}/releases/{}/{}",
+        info.tag_name, installer.name
+    );
 
-    let sha_text = curl_get_text(&sha_asset.download_url).or_else(|err| {
-        if sha_asset.download_url != github_sha_fallback {
-            curl_get_text(&github_sha_fallback)
+    // 优先走 GitHub Releases，仅失败时回退至 Cloudflare 边缘缓存镜像以节省免费额度。
+    let sha_primary = if is_trusted_update_url(&github_sha_url) {
+        github_sha_url.as_str()
+    } else {
+        sha_asset.download_url.as_str()
+    };
+    let sha_text = curl_get_text(sha_primary).or_else(|err| {
+        if sha_primary != cf_sha_fallback {
+            curl_get_text(&cf_sha_fallback)
         } else {
             Err(err)
         }
@@ -604,15 +620,19 @@ pub fn download_and_verify_update(
     let expected_hash =
         parse_sha256_text(&sha_text).ok_or_else(|| "SHA-256 校验文件格式无效".to_owned())?;
 
-    let mut download_url = installer.download_url.as_str();
+    let mut download_url = if is_trusted_update_url(&github_installer_url) {
+        github_installer_url.as_str()
+    } else {
+        installer.download_url.as_str()
+    };
     if let Some(total) = curl_content_length(download_url) {
         progress.total_bytes.store(total, Ordering::Relaxed);
     }
 
     progress.stage.store(1, Ordering::Relaxed);
     if let Err(err) = curl_download_file(download_url, &dest_path, progress) {
-        if download_url != github_installer_fallback {
-            download_url = &github_installer_fallback;
+        if download_url != cf_installer_fallback {
+            download_url = cf_installer_fallback.as_str();
             progress.downloaded_bytes.store(0, Ordering::Relaxed);
             if let Some(total) = curl_content_length(download_url) {
                 progress.total_bytes.store(total, Ordering::Relaxed);
@@ -727,8 +747,10 @@ fn curl_effective_url(url: &str) -> Result<String, String> {
     let output = curl_command()
         .args([
             "-fsSL",
+            "--connect-timeout",
+            "4",
             "--max-time",
-            "12",
+            "8",
             "-o",
             null_sink,
             "-w",

@@ -52,6 +52,8 @@ pub struct ViewRsApp {
     current_index: usize,
     rotation_turns: u8,
     current_image: Option<Arc<DecodedImage>>,
+    /// 放大升级为高分辨率纹理时保留原 `2048px` 显示代理，避免被预加载挤出缓存导致缩回适应窗口时无法 0ms 回切释放。
+    upgraded_from_proxy: Option<Arc<DecodedImage>>,
     loading_preview: Option<(Arc<RenderImage>, f32, f32)>,
     load_error: Option<String>,
     metadata: Option<ImageMetadata>,
@@ -196,6 +198,7 @@ impl ViewRsApp {
             current_index: 0,
             rotation_turns: 0,
             current_image: None,
+            upgraded_from_proxy: None,
             loading_preview: None,
             load_error: None,
             metadata: None,
@@ -661,6 +664,7 @@ impl ViewRsApp {
             self.thumbs.insert(path, thumb);
         }
         let old = self.current_image.replace(decoded);
+        self.upgraded_from_proxy = None;
         self.loading_preview = None;
         self.load_error = None;
         self.drop_current_texture_if_replaced(old, self.current_image.as_ref(), cx);
@@ -680,10 +684,23 @@ impl ViewRsApp {
             self.pending_frameless_resize = true;
         }
         self.trigger_directional_preload();
+        let flush_gen = self.load_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(450))
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if app.load_generation == flush_gen && app.cache.has_evicted() {
+                    app.flush_evicted_textures(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn apply_load_error(&mut self, err: &decoder::DecodeError, cx: &mut Context<Self>) {
         let old = self.current_image.take();
+        self.upgraded_from_proxy = None;
         self.loading_preview = None;
         self.zoom_anim = None;
         self.drop_current_texture_if_replaced(old, None, cx);
@@ -717,6 +734,7 @@ impl ViewRsApp {
 
         let Some(path) = self.files.get(self.current_index).cloned() else {
             let old = self.current_image.take();
+            self.upgraded_from_proxy = None;
             self.loading_preview = None;
             self.drop_current_texture_if_replaced(old, None, cx);
             self.metadata = None;
@@ -1142,9 +1160,10 @@ impl ViewRsApp {
             Rotation::Cw90 => (self.rotation_turns + 1) % 4,
             Rotation::Ccw90 => (self.rotation_turns + 3) % 4,
         };
+        let base_for_rotate = self.upgraded_from_proxy.take().unwrap_or(image);
         let rotated = self
             .cache
-            .get_or_rotate(&path, &image, next_turns, direction);
+            .get_or_rotate(&path, &base_for_rotate, next_turns, direction);
         self.rotation_turns = next_turns;
 
         self.zoom_anim = None;

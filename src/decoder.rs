@@ -137,9 +137,10 @@ impl AnimationData {
 pub const DISPLAY_PROXY_MAX_EDGE: u32 = 2048;
 /// GPU 渲染允许的最大纹理边长（对齐 macOS Metal 与 Windows Direct3D 11 的 16384px 上限）。
 pub const MAX_GPU_TEXTURE_EDGE: u32 = 16384;
-/// GPU 显示纹理允许的最大总像素数（6400 万像素 ≈ 单帧 BGRA8 244 MiB）：
-/// 保留 4K/8K/50MP 照片与 16384×617 超长卷轴原样锐利，同时避免 16384×14512 方形超大图单帧占用 ~1.8 GB 内存+显存。
-pub const MAX_GPU_TEXTURE_PIXELS: u64 = 64_000_000;
+/// GPU 显示纹理允许的最大总像素数（3600 万像素 ≈ 单帧 BGRA8 137 MiB）：
+/// 保留 4K/5K/6K/8K（33.2 MP）照片与 16384×617 超长卷轴（10.1 MP）原样锐利，
+/// 同时把 10000×10000 / 43890×38875 等方形超大图放大时的 CPU+GPU 纹理总占用控制在 ~300–350 MiB 以内。
+pub const MAX_GPU_TEXTURE_PIXELS: u64 = 36_000_000;
 
 /// 解码完成且可直接交给 GPUI 使用的单缓冲图片对象（仅常驻单份预乘 BGRA8）。
 #[derive(Clone, Debug)]
@@ -314,7 +315,7 @@ fn decode_file_with_limit(
         .unwrap_or_default();
 
     match ext.as_str() {
-        "svg" | "svgz" => decode_svg(path),
+        "svg" | "svgz" => decode_svg(path, proxy_max_edge),
         "jxl" => match decode_jxl(path, proxy_max_edge) {
             Ok(img) => Ok(img),
             Err(jxl_err) => {
@@ -326,13 +327,43 @@ fn decode_file_with_limit(
     }
 }
 
-/// 超过该未压缩 RGB8 估算字节数（1.25 GiB，约 4.47 亿像素）的 JPEG 走 DCT 缩解，
+/// 超过该未压缩 RGB8 估算字节数（1.25 GiB，约 4.47 亿像素）的 JPEG 在高清放大时走 DCT 缩解，
 /// 避免一次性分配 3–12 GiB 内存导致 `Memory limit exceeded`；日常照片及 20000×12000 等图仍走极速 `zune-jpeg`。
 const HUGE_JPEG_DCT_THRESHOLD_BYTES: u64 = 1280 * 1024 * 1024;
+/// 显示代理（<= 2048px）与缩略图（160px）解码时，超过 48 MiB 未压缩 RGB8（约 16 MP）的顺序 JPEG
+/// 直接走 1/2~1/8 DCT 缩解，避免为一张 2048px 预览先分配 300–950 MiB 原图缓冲造成瞬时峰值飙升。
+const PROXY_JPEG_DCT_THRESHOLD_BYTES: u64 = 48 * 1024 * 1024;
 /// 超过该磁盘体积（64 MiB）的 TIFF 优先尝试零整文件读入的流式未压缩下采样。
 const HUGE_TIFF_STREAM_FILE_BYTES: u64 = 64 * 1024 * 1024;
-/// 超过该磁盘体积（256 MiB）的非流式大文件改走 `BufReader` 流式解码，避免先 `fs::read` 吃爆内存。
+/// 超过该磁盘体积（256 MiB）的非流式大文件直接拒绝整文件读入，避免吃爆内存。
 const STREAM_READ_FILE_THRESHOLD_BYTES: u64 = 256 * 1024 * 1024;
+
+/// 仅读文件前 64 KiB 头部检测图片总像素数是否超过给定上限（零像素解码分配、不引入 `BufReader<File>` 泛型膨胀）。
+#[must_use]
+pub fn exceeds_background_pixel_budget(path: &Path, max_pixels: u64) -> bool {
+    const HEADER_READ_BYTES: usize = 64 * 1024;
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let mut header = Vec::with_capacity(4096);
+    if file
+        .take(HEADER_READ_BYTES as u64)
+        .read_to_end(&mut header)
+        .is_err()
+        || header.is_empty()
+    {
+        return false;
+    }
+    let Ok(fmt) = image::guess_format(&header) else {
+        return false;
+    };
+    let Ok((w, h)) =
+        image::ImageReader::with_format(Cursor::new(header.as_slice()), fmt).into_dimensions()
+    else {
+        return false;
+    };
+    u64::from(w).saturating_mul(u64::from(h)) > max_pixels
+}
 
 struct UncompressedTiffInfo {
     width: u32,
@@ -746,12 +777,21 @@ fn try_decode_huge_jpeg_scaled(
     let est_rgb_bytes = u64::from(orig_w)
         .saturating_mul(u64::from(orig_h))
         .saturating_mul(3);
-    if !force && est_rgb_bytes <= HUGE_JPEG_DCT_THRESHOLD_BYTES {
+    let limit = target_max_edge.max(1);
+    let (req_w, req_h) = fit_display_dimensions(orig_w, orig_h, limit);
+    let is_proxy_target = limit <= DISPLAY_PROXY_MAX_EDGE;
+    let is_sequential = orig_info.coding_process != jpeg_decoder::CodingProcess::DctProgressive;
+    // 顺序 JPEG 在满足 2× 以上缩小倍数时，DCT 1/2~1/8 缩解的输出仍 >= 目标尺寸（零画质损失），
+    // 可直接将解码峰值内存压低 4×~64×；渐进 JPEG 则仅在超大原图（> 1.25 GiB）时强制走此路径。
+    let lossless_dct_eligible = is_sequential
+        && est_rgb_bytes > PROXY_JPEG_DCT_THRESHOLD_BYTES
+        && orig_w >= req_w.saturating_mul(2)
+        && orig_h >= req_h.saturating_mul(2)
+        && (is_proxy_target || est_rgb_bytes > 256 * 1024 * 1024);
+    if !force && est_rgb_bytes <= HUGE_JPEG_DCT_THRESHOLD_BYTES && !lossless_dct_eligible {
         return None;
     }
 
-    let limit = target_max_edge.max(1);
-    let (req_w, req_h) = fit_display_dimensions(orig_w, orig_h, limit);
     let req_w_u16 = u16::try_from(req_w.max(1)).unwrap_or(u16::MAX);
     let req_h_u16 = u16::try_from(req_h.max(1)).unwrap_or(u16::MAX);
     let _ = decoder.scale(req_w_u16, req_h_u16);
@@ -796,11 +836,8 @@ fn try_decode_huge_jpeg_scaled(
             }
             let mut out = Vec::with_capacity(expected_px.checked_mul(3)?);
             for cmyk in pixels.as_chunks::<4>().0 {
-                // Adobe CMYK JPEG 约定（与 image crate 一致）
-                let k = u32::from(cmyk[3]);
-                let r = (u32::from(cmyk[0]) * k / 255) as u8;
-                let g = (u32::from(cmyk[1]) * k / 255) as u8;
-                let b = (u32::from(cmyk[2]) * k / 255) as u8;
+                // `jpeg-decoder` 的 `color_convert_line_cmyk/ycck` 已输出标准非反相 CMYK（0=无油墨/白，255=满油墨/黑）。
+                let (r, g, b) = cmyk32_pixel_to_rgb(cmyk[0], cmyk[1], cmyk[2], cmyk[3]);
                 out.extend_from_slice(&[r, g, b]);
             }
             out
@@ -808,6 +845,16 @@ fn try_decode_huge_jpeg_scaled(
     };
 
     RgbImage::from_raw(sw, sh, rgb_buf).map(|img| (img, orig_w, orig_h))
+}
+
+/// 将 `jpeg-decoder` 输出的标准非反相 CMYK8（0=白，255=满油墨）转换为 RGB8。
+#[inline]
+fn cmyk32_pixel_to_rgb(c: u8, m: u8, y: u8, k: u8) -> (u8, u8, u8) {
+    let inv_k = 255 - u32::from(k);
+    let r = ((255 - u32::from(c)) * inv_k / 255) as u8;
+    let g = ((255 - u32::from(m)) * inv_k / 255) as u8;
+    let b = ((255 - u32::from(y)) * inv_k / 255) as u8;
+    (r, g, b)
 }
 
 fn try_decode_ico_embedded_png(raw_bytes: &[u8]) -> Option<DynamicImage> {
@@ -1205,26 +1252,57 @@ pub fn normalize_frame_delay(delay_ms: u64) -> Duration {
     }
 }
 
-/// 懒加载并全局缓存系统字体库，使 SVG `<text>` 节点可正常渲染中英文字体，且不影响普通图片启动速度。
+/// 判断 SVG 源码是否可能包含文本节点（gzip 压缩的 `.svgz` 保守视为含文本）。
+#[cfg(feature = "svg")]
+fn svg_needs_system_fonts(svg_data: &[u8]) -> bool {
+    if svg_data.starts_with(&[0x1f, 0x8b]) {
+        return true;
+    }
+    svg_data
+        .windows(5)
+        .any(|w| w.eq_ignore_ascii_case(b"<text"))
+        || svg_data
+            .windows(6)
+            .any(|w| w.eq_ignore_ascii_case(b"<tspan"))
+}
+
+/// 按需加载并以 `Weak` 复用系统字体库：并发解码 SVG `<text>` 时共享，解码结束后自动归还内存，
+/// 避免 Windows 字体元数据永久常驻 30+ MiB 堆内存。
 #[cfg(feature = "svg")]
 fn svg_system_fontdb() -> Arc<resvg::usvg::fontdb::Database> {
-    static FONTDB: std::sync::OnceLock<Arc<resvg::usvg::fontdb::Database>> =
+    use std::sync::{Mutex, Weak};
+
+    static FONTDB: std::sync::OnceLock<Mutex<Weak<resvg::usvg::fontdb::Database>>> =
         std::sync::OnceLock::new();
-    Arc::clone(FONTDB.get_or_init(|| {
+    let slot = FONTDB.get_or_init(|| Mutex::new(Weak::new()));
+    if let Ok(mut guard) = slot.lock() {
+        if let Some(existing) = guard.upgrade() {
+            return existing;
+        }
         let mut db = resvg::usvg::fontdb::Database::new();
         db.load_system_fonts();
-        Arc::new(db)
-    }))
+        let fresh = Arc::new(db);
+        *guard = Arc::downgrade(&fresh);
+        return fresh;
+    }
+    let mut db = resvg::usvg::fontdb::Database::new();
+    db.load_system_fonts();
+    Arc::new(db)
 }
 
 #[cfg(feature = "svg")]
-fn decode_svg(path: &Path) -> Result<DecodedImage, DecodeError> {
+fn decode_svg(path: &Path, proxy_max_edge: Option<u32>) -> Result<DecodedImage, DecodeError> {
     use resvg::tiny_skia::Pixmap;
     use resvg::usvg::{Options, Transform, Tree};
 
     let svg_data = fs::read(path)?;
+    let fontdb = if svg_needs_system_fonts(&svg_data) {
+        svg_system_fontdb()
+    } else {
+        Arc::new(resvg::usvg::fontdb::Database::new())
+    };
     let opt = Options {
-        fontdb: svg_system_fontdb(),
+        fontdb,
         ..Options::default()
     };
     let tree = Tree::from_data(&svg_data, &opt).map_err(|err| DecodeError::OptionalDecoder {
@@ -1233,26 +1311,55 @@ fn decode_svg(path: &Path) -> Result<DecodedImage, DecodeError> {
     })?;
 
     let size = tree.size().to_int_size();
-    let width = size.width().max(1);
-    let height = size.height().max(1);
-    let mut pixmap = Pixmap::new(width, height).ok_or_else(|| DecodeError::OptionalDecoder {
+    let orig_width = size.width().max(1);
+    let orig_height = size.height().max(1);
+    let (dst_w, dst_h, is_proxy) = match proxy_max_edge {
+        Some(limit) => {
+            let (tw, th) = fit_display_dimensions(orig_width, orig_height, limit.max(1));
+            (
+                tw,
+                th,
+                (tw < orig_width || th < orig_height) && limit < MAX_GPU_TEXTURE_EDGE,
+            )
+        }
+        None => (orig_width, orig_height, false),
+    };
+    let mut pixmap = Pixmap::new(dst_w, dst_h).ok_or_else(|| DecodeError::OptionalDecoder {
         format: "SVG",
         message: "无法分配 SVG 光栅化画布".to_owned(),
     })?;
 
-    resvg::render(&tree, Transform::default(), &mut pixmap.as_mut());
-    let rgba = RgbaImage::from_raw(width, height, pixmap.take()).ok_or_else(|| {
+    let transform = if dst_w != orig_width || dst_h != orig_height {
+        Transform::from_scale(
+            dst_w as f32 / orig_width as f32,
+            dst_h as f32 / orig_height as f32,
+        )
+    } else {
+        Transform::default()
+    };
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let rgba = RgbaImage::from_raw(dst_w, dst_h, pixmap.take()).ok_or_else(|| {
         DecodeError::OptionalDecoder {
             format: "SVG",
             message: "SVG 像素缓冲区尺寸不匹配".to_owned(),
         }
     })?;
 
-    Ok(DecodedImage::from_rgba(rgba, "SVG".to_owned()))
+    let render_image = build_render_image_owned(rgba);
+    Ok(DecodedImage {
+        render_image,
+        width: dst_w,
+        height: dst_h,
+        orig_width,
+        orig_height,
+        is_proxy,
+        format_label: "SVG".to_owned(),
+        animation: None,
+    })
 }
 
 #[cfg(not(feature = "svg"))]
-fn decode_svg(_path: &Path) -> Result<DecodedImage, DecodeError> {
+fn decode_svg(_path: &Path, _proxy_max_edge: Option<u32>) -> Result<DecodedImage, DecodeError> {
     Err(DecodeError::FeatureDisabled {
         format: "SVG",
         feature: "svg",
@@ -1781,23 +1888,40 @@ mod tests {
 
     #[test]
     fn fit_display_dimensions_caps_square_giants_without_hurting_scrolls() {
-        // 8K (33MP) 与 50MP 相机照片不受影响
+        // 4K / 8K (33.2 MP) 相机照片不受影响
         assert_eq!(
             fit_display_dimensions(7680, 4320, MAX_GPU_TEXTURE_EDGE),
             (7680, 4320)
         );
-        assert_eq!(
-            fit_display_dimensions(8640, 5760, MAX_GPU_TEXTURE_EDGE),
-            (8640, 5760)
-        );
-        // 超长卷轴《清明上河图》保持满 16384px 宽度（10.1 MP <= 64 MP）
+        // 超长卷轴《清明上河图》保持满 16384px 宽度（10.1 MP <= 36 MP）
         let (sw, sh) = fit_display_dimensions(132_778, 5_000, MAX_GPU_TEXTURE_EDGE);
         assert_eq!(sw, MAX_GPU_TEXTURE_EDGE);
         assert!((615..=620).contains(&sh));
-        // 方形 17 亿像素《水经注图》按 64 MP 封顶（而非 16384×14512 = 238 MP）
+        // 方形 17 亿像素《水经注图》按 36 MP 封顶（而非 16384×14512 = 238 MP）
         let (gw, gh) = fit_display_dimensions(43_890, 38_875, MAX_GPU_TEXTURE_EDGE);
         assert!(u64::from(gw) * u64::from(gh) <= MAX_GPU_TEXTURE_PIXELS);
-        assert!((8000..=8600).contains(&gw));
-        assert!((7000..=7700).contains(&gh));
+        assert!((6000..=6500).contains(&gw));
+        assert!((5400..=5900).contains(&gh));
+    }
+
+    #[test]
+    fn cmyk32_pixel_to_rgb_matches_non_inverted_cmyk() {
+        assert_eq!(cmyk32_pixel_to_rgb(0, 0, 0, 0), (255, 255, 255));
+        assert_eq!(cmyk32_pixel_to_rgb(0, 0, 0, 255), (0, 0, 0));
+        assert_eq!(cmyk32_pixel_to_rgb(255, 0, 0, 0), (0, 255, 255));
+        assert_eq!(cmyk32_pixel_to_rgb(0, 255, 0, 0), (255, 0, 255));
+        assert_eq!(cmyk32_pixel_to_rgb(0, 0, 255, 0), (255, 255, 0));
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn svg_text_detection_avoids_loading_fonts_for_pure_shapes() {
+        assert!(!svg_needs_system_fonts(
+            b"<svg xmlns='http://www.w3.org/2000/svg'><rect width='10' height='10'/></svg>"
+        ));
+        assert!(svg_needs_system_fonts(
+            b"<svg xmlns='http://www.w3.org/2000/svg'><TEXT>hi</TEXT></svg>"
+        ));
+        assert!(svg_needs_system_fonts(&[0x1f, 0x8b, 0x08, 0x00]));
     }
 }

@@ -618,7 +618,13 @@ impl ViewRsApp {
         #[cfg(target_os = "macos")]
         let right_pad = px(20.0);
 
-        let mut actions = div().flex().items_center().h_full().gap_1().flex_shrink_0();
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .h_full()
+            .gap_1()
+            .min_w_0()
+            .overflow_hidden();
 
         if let Some(ref update) = self.available_update {
             let label = format!(
@@ -659,7 +665,15 @@ impl ViewRsApp {
         }
 
         if show_top_tools {
-            actions = actions.child(self.build_toolbar_buttons(palette, is_fullscreen, cx));
+            actions = actions.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(self.build_toolbar_buttons(palette, is_fullscreen, cx)),
+            );
         }
 
         #[cfg(not(target_os = "macos"))]
@@ -672,6 +686,7 @@ impl ViewRsApp {
                     .flex()
                     .items_center()
                     .h_full()
+                    .flex_shrink_0()
                     .child(window_control_button(
                         "win-min",
                         "icons/minus.svg",
@@ -713,12 +728,20 @@ impl ViewRsApp {
             );
         }
 
+        let win_w = self.viewport_size.0;
+        let show_top_meta = if show_top_tools {
+            win_w >= 860.0
+        } else {
+            win_w >= 520.0
+        };
+        let show_top_filename = !show_top_tools || win_w >= 720.0;
         let top_offset = if overlay_slide {
             -4.0 * (1.0 - alpha)
         } else {
             0.0
         };
-        div()
+        #[cfg_attr(target_os = "macos", allow(unused_mut))]
+        let mut top_bar = div()
             .id("top-bar")
             .on_hover(cx.listener(|this, hovered, _, cx| {
                 this.set_chrome_hovered(*hovered, cx);
@@ -729,41 +752,60 @@ impl ViewRsApp {
             .left_0()
             .right_0()
             .h(px(TOP_BAR_HEIGHT))
+            .overflow_hidden()
             .opacity(alpha)
             .pl(left_pad)
             .pr(right_pad)
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
             .bg(rgb(palette.surface_bg))
             .border_b_1()
             .border_color(rgb(palette.border_color))
             .text_xs()
-            .text_color(rgb(palette.text_primary))
+            .text_color(rgb(palette.text_primary));
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            top_bar = top_bar.child(
+                div()
+                    .id("app-logo")
+                    .tooltip(build_tooltip("ViewRS", theme))
+                    .h_full()
+                    .px(px(2.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(img("app-icon.png").w(px(20.0)).h(px(20.0)).flex_shrink_0()),
+            );
+        }
+
+        top_bar
             .child({
-                let mut left = div().flex().items_center().gap_3().min_w_0();
-                #[cfg(not(target_os = "macos"))]
-                {
-                    left = left.child(
-                        div()
-                            .id("app-logo")
-                            .tooltip(build_tooltip("ViewRS", theme))
-                            .w(px(22.0))
-                            .h(px(22.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(img("app-icon.png").w(px(20.0)).h(px(20.0)).flex_shrink_0()),
-                    );
-                }
+                let mut left = div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .h_full()
+                    .gap_2p5()
+                    .min_w_0()
+                    .overflow_hidden();
                 if let Some((file_name, meta_summary)) = active_meta {
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        left = left.child(toolbar_divider(palette));
-                    }
-                    left = left
-                        .child(
+                    if show_top_filename {
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            left = left.child(
+                                div()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .window_control_area(WindowControlArea::Drag)
+                                    .child(toolbar_divider(palette)),
+                            );
+                        }
+                        left = left.child(
                             div()
                                 .id("titlebar-filename")
                                 .tooltip(build_tooltip(
@@ -775,12 +817,14 @@ impl ViewRsApp {
                                     ),
                                     theme,
                                 ))
+                                .min_w_0()
                                 .px_1p5()
                                 .py(px(3.0))
                                 .rounded_md()
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(rgb(palette.hover_bg)))
                                 .font_weight(FontWeight::MEDIUM)
+                                .whitespace_nowrap()
                                 .truncate()
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -791,33 +835,48 @@ impl ViewRsApp {
                                     }),
                                 )
                                 .child(file_name),
-                        )
-                        .child(
-                            div()
-                                .text_color(rgb(palette.text_muted))
-                                .flex_shrink_0()
-                                .child(meta_summary),
                         );
+                        if show_top_meta {
+                            let meta_el = div()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .text_color(rgb(palette.text_muted))
+                                .whitespace_nowrap()
+                                .flex_shrink_0()
+                                .window_control_area(WindowControlArea::Drag)
+                                .child(meta_summary);
+                            #[cfg(not(target_os = "windows"))]
+                            let meta_el =
+                                meta_el.on_mouse_down(MouseButton::Left, |event, window, _cx| {
+                                    if event.click_count >= 2 {
+                                        window.titlebar_double_click();
+                                    }
+                                });
+                            left = left.child(meta_el);
+                        }
+                    }
                 } else {
                     #[cfg(target_os = "macos")]
                     {
                         left = left.child(
                             div()
+                                .h_full()
+                                .flex()
+                                .items_center()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(palette.text_primary))
+                                .window_control_area(WindowControlArea::Drag)
                                 .child("ViewRS"),
                         );
                     }
                 }
-                left
-            })
-            // 仅将中间空白区设为系统拖拽/双击区，避免误触发两侧按钮点击。
-            .child({
+                // 剩余空白区作为系统拖拽/双击区，与左侧共享弹性空间，绝不挤压右侧按钮区。
                 let drag = div()
                     .id("titlebar-drag-region")
                     .flex_1()
                     .h_full()
-                    .min_w(px(24.0))
+                    .min_w(px(12.0))
                     .window_control_area(WindowControlArea::Drag);
                 #[cfg(not(target_os = "windows"))]
                 let drag = drag.on_mouse_down(MouseButton::Left, |event, window, _cx| {
@@ -825,7 +884,7 @@ impl ViewRsApp {
                         window.titlebar_double_click();
                     }
                 });
-                drag
+                left.child(drag)
             })
             .child(actions)
     }
@@ -839,6 +898,7 @@ impl ViewRsApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let locale = self.locale();
+        let win_w = self.viewport_size.0;
         let tools_at_bottom = self.settings.toolbar_position == ToolbarPosition::Bottom;
         let has_files = !self.files.is_empty();
         let total = self.files.len().max(1);
@@ -864,7 +924,13 @@ impl ViewRsApp {
             format!("{current} / {total}")
         };
 
-        let mut left_group = div().flex().flex_1().items_center().gap_2p5().min_w_0();
+        let mut left_group = div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .gap_2p5()
+            .min_w_0()
+            .overflow_hidden();
 
         if has_files {
             left_group = left_group.child(
@@ -917,17 +983,19 @@ impl ViewRsApp {
             );
 
             if tools_at_bottom {
-                let compact_bar_w = 72.0_f32;
-                let compact_fill_w = (compact_bar_w * ratio).max(4.0);
-                left_group = left_group
-                    .child(
+                if win_w >= 720.0 {
+                    left_group = left_group.child(
                         div()
                             .whitespace_nowrap()
                             .flex_shrink_0()
                             .text_color(rgb(palette.text_muted))
                             .child(status_label.clone()),
-                    )
-                    .child(
+                    );
+                }
+                if win_w >= 820.0 {
+                    let compact_bar_w = 72.0_f32;
+                    let compact_fill_w = (compact_bar_w * ratio).max(4.0);
+                    left_group = left_group.child(
                         div()
                             .w(px(compact_bar_w))
                             .h(px(3.0))
@@ -943,7 +1011,10 @@ impl ViewRsApp {
                                     .bg(rgb(palette.accent)),
                             ),
                     );
-            } else if let Some(meta) = self.metadata.as_ref() {
+                }
+            } else if win_w >= 580.0
+                && let Some(meta) = self.metadata.as_ref()
+            {
                 let mut summary = format!(
                     "{}  ·  {} × {}  ·  {}",
                     meta.format_label, meta.width, meta.height, meta.file_size
@@ -954,6 +1025,8 @@ impl ViewRsApp {
                 }
                 left_group = left_group.child(
                     div()
+                        .min_w_0()
+                        .whitespace_nowrap()
                         .text_color(rgb(palette.text_muted))
                         .truncate()
                         .child(summary),
@@ -1026,10 +1099,11 @@ impl ViewRsApp {
                 .items_center()
                 .justify_center()
                 .h_full()
-                .flex_shrink_0()
+                .min_w_0()
+                .overflow_hidden()
                 .child(self.build_toolbar_buttons(palette, is_fullscreen, cx))
         } else {
-            div()
+            let mut center = div()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1043,8 +1117,9 @@ impl ViewRsApp {
                         .whitespace_nowrap()
                         .text_color(rgb(palette.text_muted))
                         .child(status_label),
-                )
-                .child(
+                );
+            if win_w >= 460.0 {
+                center = center.child(
                     div()
                         .w(px(bar_total_w))
                         .h(px(3.0))
@@ -1059,110 +1134,113 @@ impl ViewRsApp {
                                 .rounded_full()
                                 .bg(rgb(palette.accent)),
                         ),
-                )
+                );
+            }
+            center
         };
 
+        let show_zoom_step_btns = !tools_at_bottom || win_w >= 640.0;
         let mut right_group = div()
             .flex()
             .flex_1()
-            .min_w(px(if has_files { 120.0 } else { 0.0 }))
+            .min_w_0()
+            .overflow_hidden()
             .items_center()
             .justify_end();
 
         if has_files {
-            right_group = right_group.child(
+            let mut zoom_bar = div().flex().items_center().gap_1().flex_shrink_0();
+            if show_zoom_step_btns {
+                zoom_bar = zoom_bar.child(
+                    div()
+                        .id("zoom-out-btn")
+                        .tooltip(build_tooltip(
+                            locale.pick("缩小（-）", "縮小（-）", "Zoom Out (-)", "縮小 (-)"),
+                            self.theme,
+                        ))
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(rgb(palette.hover_bg)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.zoom_center(1.0 / ZOOM_STEP, w, cx);
+                        }))
+                        .child(
+                            svg()
+                                .path("icons/minus.svg")
+                                .size(px(14.0))
+                                .flex_shrink_0()
+                                .text_color(rgb(palette.text_primary)),
+                        ),
+                );
+            }
+            zoom_bar = zoom_bar.child(
                 div()
+                    .id("zoom-toggle-btn")
+                    .tooltip(build_tooltip(
+                        locale.pick(
+                            "切换视图：适应 / 1:1 / 贴图（1 / 2 / 3）",
+                            "切換檢視：適應 / 1:1 / 貼圖（1 / 2 / 3）",
+                            "Cycle View: Fit / 1:1 / Frameless (1 / 2 / 3)",
+                            "表示切替：フィット / 1:1 / 枠なし (1 / 2 / 3)",
+                        ),
+                        self.theme,
+                    ))
+                    .h(px(28.0))
+                    .w(px(56.0))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .id("zoom-out-btn")
-                            .tooltip(build_tooltip(
-                                locale.pick("缩小（-）", "縮小（-）", "Zoom Out (-)", "縮小 (-)"),
-                                self.theme,
-                            ))
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(rgb(palette.hover_bg)))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.zoom_center(1.0 / ZOOM_STEP, w, cx);
-                            }))
-                            .child(
-                                svg()
-                                    .path("icons/minus.svg")
-                                    .size(px(14.0))
-                                    .flex_shrink_0()
-                                    .text_color(rgb(palette.text_primary)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("zoom-toggle-btn")
-                            .tooltip(build_tooltip(
-                                locale.pick(
-                                    "切换视图：适应 / 1:1 / 贴图（1 / 2 / 3）",
-                                    "切換檢視：適應 / 1:1 / 貼圖（1 / 2 / 3）",
-                                    "Cycle View: Fit / 1:1 / Frameless (1 / 2 / 3)",
-                                    "表示切替：フィット / 1:1 / 枠なし (1 / 2 / 3)",
-                                ),
-                                self.theme,
-                            ))
-                            .h(px(28.0))
-                            .w(px(56.0))
-                            .flex_shrink_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(rgb(palette.hover_bg)))
-                            .text_color(rgb(palette.text_primary))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.toggle_fit_actual(w, cx);
-                            }))
-                            .child(zoom_pct),
-                    )
-                    .child(
-                        div()
-                            .id("zoom-in-btn")
-                            .tooltip(build_tooltip(
-                                locale.pick("放大（+）", "放大（+）", "Zoom In (+)", "拡大 (+)"),
-                                self.theme,
-                            ))
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(rgb(palette.hover_bg)))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.zoom_center(ZOOM_STEP, w, cx);
-                            }))
-                            .child(
-                                svg()
-                                    .path("icons/plus.svg")
-                                    .size(px(14.0))
-                                    .flex_shrink_0()
-                                    .text_color(rgb(palette.text_primary)),
-                            ),
-                    ),
+                    .justify_center()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(rgb(palette.hover_bg)))
+                    .text_color(rgb(palette.text_primary))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.toggle_fit_actual(w, cx);
+                    }))
+                    .child(zoom_pct),
             );
+            if show_zoom_step_btns {
+                zoom_bar = zoom_bar.child(
+                    div()
+                        .id("zoom-in-btn")
+                        .tooltip(build_tooltip(
+                            locale.pick("放大（+）", "放大（+）", "Zoom In (+)", "拡大 (+)"),
+                            self.theme,
+                        ))
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(rgb(palette.hover_bg)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.zoom_center(ZOOM_STEP, w, cx);
+                        }))
+                        .child(
+                            svg()
+                                .path("icons/plus.svg")
+                                .size(px(14.0))
+                                .flex_shrink_0()
+                                .text_color(rgb(palette.text_primary)),
+                        ),
+                );
+            }
+            right_group = right_group.child(zoom_bar);
         }
 
         let bottom_offset = if overlay_slide {
@@ -1182,6 +1260,7 @@ impl ViewRsApp {
             .right_0()
             .bottom(px(bottom_offset))
             .h(px(40.0))
+            .overflow_hidden()
             .opacity(alpha)
             .px_3()
             .flex()

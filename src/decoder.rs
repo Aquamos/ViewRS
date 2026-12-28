@@ -323,6 +323,10 @@ fn decode_file_with_limit(
     }
 }
 
+/// 超过该未压缩 RGB8 估算字节数（512 MiB，约 1.79 亿像素）的 JPEG 走 DCT 缩解，
+/// 避免一次性分配 3–12 GiB 内存导致 `Memory limit exceeded`；日常照片仍走极速 `zune-jpeg`。
+const HUGE_JPEG_DCT_THRESHOLD_BYTES: u64 = 512 * 1024 * 1024;
+
 /// 放宽超高分辨率原图（如航拍/地图）的解码内存与尺寸限制，避免默认 512 MiB 上限误报失败。
 fn high_res_decode_limits() -> image::Limits {
     let mut limits = image::Limits::default();
@@ -330,6 +334,92 @@ fn high_res_decode_limits() -> image::Limits {
     limits.max_image_height = Some(65_536);
     limits.max_alloc = Some(2 * 1024 * 1024 * 1024);
     limits
+}
+
+/// 使用 `jpeg-decoder` 的硬件友好 DCT 缩解（1/2、1/4、1/8）快速解码超大 JPEG。
+/// 返回 `(缩解后的 RgbImage, 原始未缩放宽度, 原始未缩放高度)`。
+fn try_decode_huge_jpeg_scaled(
+    raw_bytes: &[u8],
+    target_max_edge: u32,
+    force: bool,
+) -> Option<(RgbImage, u32, u32)> {
+    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(raw_bytes));
+    decoder.read_info().ok()?;
+    let orig_info = decoder.info()?;
+    let orig_w = u32::from(orig_info.width);
+    let orig_h = u32::from(orig_info.height);
+    if orig_w == 0 || orig_h == 0 {
+        return None;
+    }
+    let est_rgb_bytes = u64::from(orig_w)
+        .saturating_mul(u64::from(orig_h))
+        .saturating_mul(3);
+    if !force && est_rgb_bytes <= HUGE_JPEG_DCT_THRESHOLD_BYTES {
+        return None;
+    }
+
+    let limit = target_max_edge.max(1);
+    let (req_w, req_h) = if orig_w.max(orig_h) > limit {
+        fit_dimensions(orig_w, orig_h, limit)
+    } else {
+        (orig_w, orig_h)
+    };
+    let req_w_u16 = u16::try_from(req_w.max(1)).unwrap_or(u16::MAX);
+    let req_h_u16 = u16::try_from(req_h.max(1)).unwrap_or(u16::MAX);
+    let _ = decoder.scale(req_w_u16, req_h_u16);
+
+    let pixels = decoder.decode().ok()?;
+    let scaled_info = decoder.info()?;
+    let sw = u32::from(scaled_info.width);
+    let sh = u32::from(scaled_info.height);
+    let expected_px = (sw as usize).checked_mul(sh as usize)?;
+
+    let rgb_buf = match scaled_info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => {
+            if pixels.len() != expected_px.checked_mul(3)? {
+                return None;
+            }
+            pixels
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            if pixels.len() != expected_px {
+                return None;
+            }
+            let mut out = Vec::with_capacity(expected_px.checked_mul(3)?);
+            for &g in &pixels {
+                out.extend_from_slice(&[g, g, g]);
+            }
+            out
+        }
+        jpeg_decoder::PixelFormat::L16 => {
+            if pixels.len() != expected_px.checked_mul(2)? {
+                return None;
+            }
+            let mut out = Vec::with_capacity(expected_px.checked_mul(3)?);
+            for chunk in pixels.as_chunks::<2>().0 {
+                let g = chunk[0];
+                out.extend_from_slice(&[g, g, g]);
+            }
+            out
+        }
+        jpeg_decoder::PixelFormat::CMYK32 => {
+            if pixels.len() != expected_px.checked_mul(4)? {
+                return None;
+            }
+            let mut out = Vec::with_capacity(expected_px.checked_mul(3)?);
+            for cmyk in pixels.as_chunks::<4>().0 {
+                // Adobe CMYK JPEG 约定（与 image crate 一致）
+                let k = u32::from(cmyk[3]);
+                let r = (u32::from(cmyk[0]) * k / 255) as u8;
+                let g = (u32::from(cmyk[1]) * k / 255) as u8;
+                let b = (u32::from(cmyk[2]) * k / 255) as u8;
+                out.extend_from_slice(&[r, g, b]);
+            }
+            out
+        }
+    };
+
+    RgbImage::from_raw(sw, sh, rgb_buf).map(|img| (img, orig_w, orig_h))
 }
 
 fn try_decode_ico_embedded_png(raw_bytes: &[u8]) -> Option<DynamicImage> {
@@ -460,9 +550,6 @@ fn decode_raster(
         1
     };
 
-    let decoded = decode_dynamic_from_bytes(&raw_bytes, guessed, ext)?;
-    drop(raw_bytes);
-
     let format_label = match (guessed, ext) {
         (Some(image::ImageFormat::Jpeg), "jpg") => "JPG".to_owned(),
         (Some(image::ImageFormat::Tiff), "tif") => "TIF".to_owned(),
@@ -471,7 +558,52 @@ fn decode_raster(
         (None, e) => e.to_ascii_uppercase(),
     };
 
+    let is_jpeg =
+        guessed == Some(ImageFormat::Jpeg) || matches!(ext, "jpg" | "jpeg" | "jpe" | "jfif");
     let swaps_dims = matches!(orientation, 5..=8);
+
+    // 超大 JPEG（>512 MiB 未压缩 RGB8，如 29304×40986 = 3.36 GiB）优先走 1/2~1/8 DCT 缩解，
+    // 峰值内存降低至数十分之一且秒开，同时保留真实原图宽高。
+    if is_jpeg
+        && let Some(limit) = proxy_max_edge
+        && let Some((scaled_rgb, orig_raw_w, orig_raw_h)) =
+            try_decode_huge_jpeg_scaled(&raw_bytes, limit, false)
+    {
+        drop(raw_bytes);
+        return Ok(finalize_scaled_rgb(
+            scaled_rgb,
+            orig_raw_w,
+            orig_raw_h,
+            limit,
+            orientation,
+            format_label,
+        ));
+    }
+
+    let decoded = match decode_dynamic_from_bytes(&raw_bytes, guessed, ext) {
+        Ok(img) => img,
+        Err(err) => {
+            // 兜底：若常规 JPEG 解码意外命中内存限制且允许缩放，再尝试强制 DCT 缩解。
+            if is_jpeg
+                && let Some(limit) = proxy_max_edge
+                && let Some((scaled_rgb, orig_raw_w, orig_raw_h)) =
+                    try_decode_huge_jpeg_scaled(&raw_bytes, limit, true)
+            {
+                drop(raw_bytes);
+                return Ok(finalize_scaled_rgb(
+                    scaled_rgb,
+                    orig_raw_w,
+                    orig_raw_h,
+                    limit,
+                    orientation,
+                    format_label,
+                ));
+            }
+            return Err(err);
+        }
+    };
+    drop(raw_bytes);
+
     let (raw_w, raw_h) = (decoded.width(), decoded.height());
     let (orig_width, orig_height) = if swaps_dims {
         (raw_h, raw_w)
@@ -530,6 +662,45 @@ fn decode_raster(
         format_label,
         animation: None,
     })
+}
+
+fn finalize_scaled_rgb(
+    scaled_rgb: RgbImage,
+    orig_raw_w: u32,
+    orig_raw_h: u32,
+    limit: u32,
+    orientation: u16,
+    format_label: String,
+) -> DecodedImage {
+    let swaps_dims = matches!(orientation, 5..=8);
+    let (orig_width, orig_height) = if swaps_dims {
+        (orig_raw_h, orig_raw_w)
+    } else {
+        (orig_raw_w, orig_raw_h)
+    };
+    let (sw, sh) = (scaled_rgb.width(), scaled_rgb.height());
+    let work_rgb = if sw.max(sh) > limit.max(1) {
+        let (new_w, new_h) = fit_dimensions(sw, sh, limit.max(1));
+        let resized = simd_resize_rgb(&scaled_rgb, new_w, new_h);
+        drop(scaled_rgb);
+        resized
+    } else {
+        scaled_rgb
+    };
+    let oriented = apply_exif_orientation_rgb(work_rgb, orientation);
+    let (width, height) = (oriented.width(), oriented.height());
+    let render_image = build_render_image_from_rgb(&oriented);
+    // 放大到 display-full 档位时标记为非代理，避免反复触发后台重解同一张超大图。
+    DecodedImage {
+        render_image,
+        width,
+        height,
+        orig_width,
+        orig_height,
+        is_proxy: limit < MAX_GPU_TEXTURE_EDGE,
+        format_label,
+        animation: None,
+    }
 }
 
 fn try_decode_gif_animation(raw_bytes: &[u8]) -> Option<DecodedImage> {
@@ -1119,5 +1290,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert_eq!((img.orig_width, img.orig_height), (16, 12));
         assert_eq!(img.format_label, "TGA");
+    }
+
+    #[test]
+    fn dct_scaled_jpeg_preserves_orig_dimensions() {
+        let rgb = RgbImage::from_pixel(640, 480, image::Rgb([30, 120, 210]));
+        let mut buf = Vec::new();
+        DynamicImage::ImageRgb8(rgb)
+            .write_to(&mut Cursor::new(&mut buf), ImageFormat::Jpeg)
+            .expect("encode jpeg");
+        let (scaled, orig_w, orig_h) =
+            try_decode_huge_jpeg_scaled(&buf, 160, true).expect("dct scaled decode");
+        assert_eq!((orig_w, orig_h), (640, 480));
+        assert!(scaled.width() < 640 && scaled.height() < 480);
     }
 }

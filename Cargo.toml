@@ -51,6 +51,9 @@ image = { version = "0.25", default-features = false, features = [
 # SIMD（AVX2 / SSE4.1 / NEON）高速图像缩放，替代 image crate 单线程标量缩放
 fast_image_resize = "6.2"
 
+# 纯 Rust 超大 JPEG DCT 缩解（仅在 >512 MiB RGB 或触发内存上限时用于 1/2~1/8 缩解，日常中小图仍走 zune-jpeg）
+jpeg-decoder = { version = "0.3", default-features = false }
+
 # 读取 JPEG/TIFF/PNG 等格式的 EXIF 元数据
 kamadak-exif = "0.6"
 

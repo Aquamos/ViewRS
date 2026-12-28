@@ -11,6 +11,7 @@ ViewRS 自身源码使用 **MIT License**（见根目录 `LICENSE`）。
 | `rfd` | 跨平台原生文件选择对话框 | MIT | <https://github.com/PolyMeilex/rfd> |
 | `image` | 主流光栅图片格式解码 | MIT / Apache-2.0 | <https://github.com/image-rs/image> |
 | `fast_image_resize` | SIMD（AVX2 / SSE4.1 / NEON）高速图像与缩略图缩放 | MIT / Apache-2.0 | <https://github.com/Cykooz/fast_image_resize> |
+| `jpeg-decoder`（`default-features = false`） | 超大 JPEG 的 1/2~1/8 DCT 缩解兜底 | MIT / Apache-2.0 | <https://github.com/image-rs/jpeg-decoder> |
 | `kamadak-exif` | EXIF / GPS 元数据解析 | BSD-2-Clause | <https://github.com/kamadak/exif-rs> |
 | `flate2` | 解压 PNG `zTXt` 与压缩 `iTXt` AI 元数据块 | MIT / Apache-2.0 | <https://github.com/rust-lang/flate2-rs> |
 | `arboard` | 跨平台剪贴板图片写入 | MIT / Apache-2.0 | <https://github.com/1Password/arboard> |

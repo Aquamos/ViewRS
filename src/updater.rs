@@ -145,6 +145,7 @@ impl UpdateInfo {
 
 /// 判断给定目录是否为 Inno Setup 安装目录（检查是否存在 `unins000.exe`）。
 #[must_use]
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 fn dir_has_inno_uninstaller(dir: &Path) -> bool {
     dir.join("unins000.exe").is_file()
 }
@@ -171,6 +172,7 @@ pub fn is_windows_installed_copy() -> bool {
 }
 
 /// 构造 Inno Setup 静默覆盖升级参数（有明确安装目录时附加 `/DIR=...`，防止偏离原目录）。
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 fn build_inno_silent_args(install_dir: Option<&Path>) -> Vec<String> {
     let mut args = vec![
         "/VERYSILENT".to_owned(),

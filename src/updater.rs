@@ -1236,6 +1236,14 @@ mod tests {
                     "browser_download_url": "https://github.com/pandaJS404/ViewRS/releases/download/v0.2.15/ViewRS-v0.2.15-macos-arm64.dmg.sha256"
                 },
                 {
+                    "name": "ViewRS-v0.2.15-macos-x64.dmg",
+                    "browser_download_url": "https://github.com/pandaJS404/ViewRS/releases/download/v0.2.15/ViewRS-v0.2.15-macos-x64.dmg"
+                },
+                {
+                    "name": "ViewRS-v0.2.15-macos-x64.dmg.sha256",
+                    "browser_download_url": "https://github.com/pandaJS404/ViewRS/releases/download/v0.2.15/ViewRS-v0.2.15-macos-x64.dmg.sha256"
+                },
+                {
                     "name": "ViewRS-v0.2.15-linux-x64.deb",
                     "browser_download_url": "https://github.com/pandaJS404/ViewRS/releases/download/v0.2.15/ViewRS-v0.2.15-linux-x64.deb"
                 },

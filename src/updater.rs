@@ -17,6 +17,18 @@ use crate::settings;
 
 /// GitHub 仓库标识。
 pub const GITHUB_REPO: &str = "pandaJS404/ViewRS";
+/// Cloudflare 边缘缓存更新源基地址（Worker 免费反代缓存 GitHub Releases，无 R2 费用风险）。
+pub const CF_MIRROR_BASE: &str = "https://dl.942159879.xyz";
+/// Cloudflare 边缘缓存最新版本元数据地址。
+pub const CF_LATEST_JSON: &str = "https://dl.942159879.xyz/latest.json";
+/// 允许下载更新元数据与安装包的 HTTPS 主机白名单。
+const TRUSTED_UPDATE_HOSTS: &[&str] = &[
+    "dl.942159879.xyz",
+    "github.com",
+    "api.github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+];
 /// 最新正式版 Release API 地址。
 pub const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/pandaJS404/ViewRS/releases/latest";
@@ -124,17 +136,40 @@ impl UpdateInfo {
     }
 }
 
-/// 检查 GitHub Releases 是否存在比 `CURRENT_VERSION` 更高的正式版本。
+/// 校验更新链接必须为 `https://` 且命中受信任主机白名单（防止恶意重定向或伪造镜像）。
+#[must_use]
+pub fn is_trusted_update_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.split(':').next().unwrap_or_default();
+    !host.is_empty()
+        && TRUSTED_UPDATE_HOSTS
+            .iter()
+            .any(|allowed| host.eq_ignore_ascii_case(allowed))
+}
+
+/// 检查是否存在比 `CURRENT_VERSION` 更高的正式版本。
 ///
-/// 优先通过无速率限制的 `github.com/.../releases/latest` 重定向快速探测最新标签（避免共享代理 IP 触发 `403`）；
-/// 仅在确认存在更新版本时才尝试请求 REST API 拉取完整更新说明。
+/// 策略：
+/// 1. 优先请求 Cloudflare 边缘缓存源（`dl.942159879.xyz/latest.json`，5 分钟缓存，国内高速无 API 限流）；
+/// 2. 失败时自动回退到 GitHub Releases 重定向探测 + REST API / `CHANGELOG.md`。
 pub fn check_for_updates() -> Result<Option<UpdateInfo>, String> {
-    let fallback = check_latest_via_web_redirect()?;
     let current = SemVer::parse(CURRENT_VERSION).unwrap_or(SemVer {
         major: 0,
         minor: 0,
         patch: 0,
     });
+
+    if let Ok(body) = curl_get_text(CF_LATEST_JSON)
+        && let Some(cf_info) = parse_mirror_latest_json(&body)
+        && let Some(remote) = SemVer::parse(&cf_info.tag_name)
+    {
+        return Ok((remote > current).then_some(cf_info));
+    }
+
+    let fallback = check_latest_via_web_redirect()?;
     let Some(remote) = SemVer::parse(&fallback.tag_name) else {
         return Ok(None);
     };
@@ -159,6 +194,74 @@ pub fn check_for_updates() -> Result<Option<UpdateInfo>, String> {
         fallback.notes = section;
     }
     Ok(Some(fallback))
+}
+
+/// 解析 Cloudflare 镜像 `latest.json` 并构造当前平台附件直链。
+#[must_use]
+pub fn parse_mirror_latest_json(json_text: &str) -> Option<UpdateInfo> {
+    let root = parse_json(json_text)?;
+    let JsonValue::Object(map) = root else {
+        return None;
+    };
+    let tag_name = get_str(&map, "tag_name")?.trim().to_owned();
+    SemVer::parse(&tag_name)?;
+    let version = tag_name
+        .strip_prefix('v')
+        .or_else(|| tag_name.strip_prefix('V'))
+        .unwrap_or(&tag_name)
+        .to_owned();
+    let notes = get_str(&map, "notes")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("暂无详细更新说明，可前往 Release 页面查看。")
+        .to_owned();
+    let release_url = get_str(&map, "release_url")
+        .filter(|u| is_trusted_update_url(u))
+        .unwrap_or(RELEASES_PAGE)
+        .to_owned();
+    let base_url = get_str(&map, "base_url")
+        .filter(|u| is_trusted_update_url(u))
+        .map_or_else(
+            || format!("{CF_MIRROR_BASE}/releases/{tag_name}"),
+            |u| u.trim_end_matches('/').to_owned(),
+        );
+    let (installer_name, sha_name) = platform_asset_names(&tag_name);
+    let installer_url = format!("{base_url}/{installer_name}");
+    let sha_url = format!("{base_url}/{sha_name}");
+    if !is_trusted_update_url(&installer_url) || !is_trusted_update_url(&sha_url) {
+        return None;
+    }
+    Some(UpdateInfo {
+        version,
+        tag_name,
+        notes,
+        release_url,
+        installer_asset: Some(UpdateAsset {
+            name: installer_name,
+            download_url: installer_url,
+        }),
+        sha256_asset: Some(UpdateAsset {
+            name: sha_name,
+            download_url: sha_url,
+        }),
+    })
+}
+
+fn platform_asset_names(tag_name: &str) -> (String, String) {
+    let installer_name = if cfg!(target_os = "windows") {
+        format!("ViewRS-{tag_name}-windows-x64-setup.exe")
+    } else if cfg!(target_os = "macos") {
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x64"
+        };
+        format!("ViewRS-{tag_name}-macos-{arch}.dmg")
+    } else {
+        format!("ViewRS-{tag_name}-linux-x64.deb")
+    };
+    let sha_name = format!("{installer_name}.sha256");
+    (installer_name, sha_name)
 }
 
 /// 从 `CHANGELOG.md` 文本中提取指定版本（如 `v0.2.30` 或 `0.2.30`）对应的更新条目。
@@ -349,20 +452,8 @@ pub fn build_fallback_update_info(tag_name: &str, release_url: &str) -> UpdateIn
         .unwrap_or(tag_name)
         .to_owned();
     let base = format!("https://github.com/{GITHUB_REPO}/releases/download/{tag_name}");
-    let installer_name = if cfg!(target_os = "windows") {
-        format!("ViewRS-{tag_name}-windows-x64-setup.exe")
-    } else if cfg!(target_os = "macos") {
-        let arch = if cfg!(target_arch = "aarch64") {
-            "arm64"
-        } else {
-            "x64"
-        };
-        format!("ViewRS-{tag_name}-macos-{arch}.dmg")
-    } else {
-        format!("ViewRS-{tag_name}-linux-x64.deb")
-    };
-    let sha_name = format!("{installer_name}.sha256");
-    let safe_url = if release_url.starts_with("https://") {
+    let (installer_name, sha_name) = platform_asset_names(tag_name);
+    let safe_url = if is_trusted_update_url(release_url) {
         release_url.to_owned()
     } else {
         RELEASES_PAGE.to_owned()
@@ -477,10 +568,10 @@ pub fn download_and_verify_update(
         .as_ref()
         .ok_or_else(|| "缺少 SHA-256 校验文件，已取消自动安装".to_owned())?;
 
-    if !installer.download_url.starts_with("https://")
-        || !sha_asset.download_url.starts_with("https://")
+    if !is_trusted_update_url(&installer.download_url)
+        || !is_trusted_update_url(&sha_asset.download_url)
     {
-        return Err("仅允许从 HTTPS 地址下载更新".to_owned());
+        return Err("仅允许从受信任的 HTTPS 地址下载更新".to_owned());
     }
 
     progress.stage.store(0, Ordering::Relaxed);
@@ -493,16 +584,43 @@ pub fn download_and_verify_update(
     let dest_path = dest_dir.join(safe_name);
     let _ = fs::remove_file(&dest_path);
 
-    let sha_text = curl_get_text(&sha_asset.download_url)?;
+    let github_sha_fallback = format!(
+        "https://github.com/{GITHUB_REPO}/releases/download/{}/{}",
+        info.tag_name, sha_asset.name
+    );
+    let github_installer_fallback = format!(
+        "https://github.com/{GITHUB_REPO}/releases/download/{}/{}",
+        info.tag_name, installer.name
+    );
+
+    let sha_text = curl_get_text(&sha_asset.download_url).or_else(|err| {
+        if sha_asset.download_url != github_sha_fallback {
+            curl_get_text(&github_sha_fallback)
+        } else {
+            Err(err)
+        }
+    })?;
     let expected_hash =
         parse_sha256_text(&sha_text).ok_or_else(|| "SHA-256 校验文件格式无效".to_owned())?;
 
-    if let Some(total) = curl_content_length(&installer.download_url) {
+    let mut download_url = installer.download_url.as_str();
+    if let Some(total) = curl_content_length(download_url) {
         progress.total_bytes.store(total, Ordering::Relaxed);
     }
 
     progress.stage.store(1, Ordering::Relaxed);
-    curl_download_file(&installer.download_url, &dest_path, progress)?;
+    if let Err(err) = curl_download_file(download_url, &dest_path, progress) {
+        if download_url != github_installer_fallback {
+            download_url = &github_installer_fallback;
+            progress.downloaded_bytes.store(0, Ordering::Relaxed);
+            if let Some(total) = curl_content_length(download_url) {
+                progress.total_bytes.store(total, Ordering::Relaxed);
+            }
+            curl_download_file(download_url, &dest_path, progress)?;
+        } else {
+            return Err(err);
+        }
+    }
 
     progress.stage.store(2, Ordering::Relaxed);
     let bytes = fs::read(&dest_path).map_err(|err| {
@@ -1184,5 +1302,39 @@ mod tests {
         assert!(is_check_due(Some(now - AUTO_CHECK_INTERVAL_SECS), now));
         // 时钟回拨时允许重新检查，防止永久卡死
         assert!(is_check_due(Some(now + 3600), now));
+    }
+
+    #[test]
+    fn parses_cf_mirror_latest_json_and_validates_hosts() {
+        let sample = r####"{
+            "tag_name": "v0.2.36",
+            "version": "0.2.36",
+            "notes": "### 新增\n- 加速更新",
+            "release_url": "https://github.com/pandaJS404/ViewRS/releases/tag/v0.2.36",
+            "base_url": "https://dl.942159879.xyz/releases/v0.2.36"
+        }"####;
+        let info = parse_mirror_latest_json(sample).expect("parse cf latest.json");
+        assert_eq!(info.tag_name, "v0.2.36");
+        assert_eq!(info.version, "0.2.36");
+        let inst = info.installer_asset.expect("installer");
+        assert!(
+            inst.download_url
+                .starts_with("https://dl.942159879.xyz/releases/v0.2.36/")
+        );
+        assert!(is_trusted_update_url(
+            "https://dl.942159879.xyz/latest.json"
+        ));
+        assert!(is_trusted_update_url(
+            "https://github.com/pandaJS404/ViewRS/releases/tag/v0.2.36"
+        ));
+        assert!(!is_trusted_update_url(
+            "http://dl.942159879.xyz/latest.json"
+        ));
+        assert!(!is_trusted_update_url(
+            "https://evil.example/dl.942159879.xyz/foo.exe"
+        ));
+        assert!(!is_trusted_update_url(
+            "https://dl.942159879.xyz.evil.com/foo.exe"
+        ));
     }
 }

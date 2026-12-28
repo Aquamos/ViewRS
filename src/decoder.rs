@@ -323,9 +323,9 @@ fn decode_file_with_limit(
     }
 }
 
-/// 超过该未压缩 RGB8 估算字节数（512 MiB，约 1.79 亿像素）的 JPEG 走 DCT 缩解，
-/// 避免一次性分配 3–12 GiB 内存导致 `Memory limit exceeded`；日常照片仍走极速 `zune-jpeg`。
-const HUGE_JPEG_DCT_THRESHOLD_BYTES: u64 = 512 * 1024 * 1024;
+/// 超过该未压缩 RGB8 估算字节数（1.25 GiB，约 4.47 亿像素）的 JPEG 走 DCT 缩解，
+/// 避免一次性分配 3–12 GiB 内存导致 `Memory limit exceeded`；日常照片及 20000×12000 等图仍走极速 `zune-jpeg`。
+const HUGE_JPEG_DCT_THRESHOLD_BYTES: u64 = 1280 * 1024 * 1024;
 
 /// 放宽超高分辨率原图（如航拍/地图）的解码内存与尺寸限制，避免默认 512 MiB 上限误报失败。
 fn high_res_decode_limits() -> image::Limits {

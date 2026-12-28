@@ -197,7 +197,7 @@ On macOS, `Ctrl` automatically maps to `Cmd`.
 | **View & Playback** | `F11` (or `F`) | Toggle pure-black fullscreen |
 | **View & Playback** | `F5` | Toggle slideshow (3s interval) |
 | **View & Playback** | `Space` | Play / pause animated GIF / WebP |
-| **View & Playback** | `Esc` | Exit slideshow → fullscreen → info → toast |
+| **View & Playback** | `Esc` | Exit slideshow → dialog/menu → pin → fullscreen → info → restore toolbar → toast (does not quit app) |
 | **File & Info** | `Alt` + `Enter` (or `I`) | Toggle EXIF info overlay |
 | **File & Info** | `Ctrl` + `O` / `Ctrl` + `Shift` + `O` | Open image / Open folder |
 | **File & Info** | `Ctrl` + `C` | Copy image to clipboard |

@@ -30,7 +30,7 @@ impl ViewRsApp {
         cx.notify();
     }
 
-    fn confirm_trash_current(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn confirm_trash_current(&mut self, cx: &mut Context<Self>) {
         self.show_trash_confirm = false;
         self.mark_active();
         let Some(path) = self.files.get(self.current_index).cloned() else {

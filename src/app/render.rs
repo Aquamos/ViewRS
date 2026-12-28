@@ -14,11 +14,11 @@ use super::motion::{CHROME_HIDE_MS, CHROME_REVEAL_MS, INFO_PANEL_MS};
 use super::theme::{TOP_BAR_HEIGHT, ThemeMode, ThemePalette, transition_duration_ms};
 use super::widgets::build_tooltip;
 use crate::actions::{
-    ActualSize, CopyImage, Escape, FirstImage, FitWindow, LastImage, NextImage, OpenAssociations,
-    OpenEditor, OpenExport, OpenExternalEditor, OpenFile, OpenFolder, PrevImage, PrintImage,
-    RenameFile, RotateCcw, RotateCw, ToggleAlwaysOnTop, ToggleAnimation, ToggleCheckerboard,
-    ToggleFilmstrip, ToggleFitOrActual, ToggleFramelessFit, ToggleFullscreen, ToggleInfo,
-    ToggleSlideshow, ToggleTheme, TrashImage, ZoomIn, ZoomOut,
+    ActualSize, ConfirmDialog, CopyImage, Escape, FirstImage, FitWindow, LastImage, NextImage,
+    OpenAssociations, OpenEditor, OpenExport, OpenExternalEditor, OpenFile, OpenFolder, PrevImage,
+    PrintImage, RenameFile, RotateCcw, RotateCw, ToggleAlwaysOnTop, ToggleAnimation,
+    ToggleCheckerboard, ToggleFilmstrip, ToggleFitOrActual, ToggleFramelessFit, ToggleFullscreen,
+    ToggleInfo, ToggleSlideshow, ToggleTheme, TrashImage, ZoomIn, ZoomOut,
 };
 use crate::cache::THUMBNAIL_MAX_EDGE;
 use crate::decoder::Rotation;
@@ -371,6 +371,11 @@ impl Render for ViewRsApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &Escape, w, cx| this.handle_escape(w, cx)))
+            .on_action(cx.listener(|this, _: &ConfirmDialog, _, cx| {
+                if this.show_trash_confirm {
+                    this.confirm_trash_current(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &CopyImage, _, cx| {
                 if !this.has_modal_dialog() {
                     this.copy_current_to_clipboard(cx);

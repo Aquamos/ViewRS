@@ -131,10 +131,59 @@ pub struct UpdateInfo {
 
 impl UpdateInfo {
     /// 当前平台是否支持一键下载校验并静默升级。
+    ///
+    /// Windows 上仅对 Inno Setup 安装版（同目录含 `unins000.exe`）启用静默覆盖升级，
+    /// 避免绿色便携版误触发 `setup.exe` 装到默认目录形成双份安装。
     #[must_use]
     pub fn can_auto_upgrade(&self) -> bool {
-        cfg!(target_os = "windows") && self.installer_asset.is_some() && self.sha256_asset.is_some()
+        cfg!(target_os = "windows")
+            && is_windows_installed_copy()
+            && self.installer_asset.is_some()
+            && self.sha256_asset.is_some()
     }
+}
+
+/// 判断给定目录是否为 Inno Setup 安装目录（检查是否存在 `unins000.exe`）。
+#[must_use]
+fn dir_has_inno_uninstaller(dir: &Path) -> bool {
+    dir.join("unins000.exe").is_file()
+}
+
+/// 返回当前运行程序的 Inno Setup 安装目录；绿色便携版或非 Windows 返回 `None`。
+#[cfg(target_os = "windows")]
+#[must_use]
+pub fn windows_installed_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    dir_has_inno_uninstaller(&dir).then_some(dir)
+}
+
+#[cfg(not(target_os = "windows"))]
+#[must_use]
+pub fn windows_installed_dir() -> Option<PathBuf> {
+    None
+}
+
+/// 当前运行实例是否为 Windows 安装版（而非绿色便携版）。
+#[must_use]
+pub fn is_windows_installed_copy() -> bool {
+    windows_installed_dir().is_some()
+}
+
+/// 构造 Inno Setup 静默覆盖升级参数（有明确安装目录时附加 `/DIR=...`，防止偏离原目录）。
+fn build_inno_silent_args(install_dir: Option<&Path>) -> Vec<String> {
+    let mut args = vec![
+        "/VERYSILENT".to_owned(),
+        "/SUPPRESSMSGBOXES".to_owned(),
+        "/CLOSEAPPLICATIONS".to_owned(),
+        "/NORESTART".to_owned(),
+        "/CURRENTUSER".to_owned(),
+        "/AUTOUPDATE".to_owned(),
+    ];
+    if let Some(dir) = install_dir {
+        args.push(format!("/DIR={}", dir.display()));
+    }
+    args
 }
 
 /// 校验更新链接必须为 `https://` 且命中受信任主机白名单（防止恶意重定向或伪造镜像）。
@@ -665,15 +714,10 @@ pub fn download_and_verify_update(
 /// 在 Windows 上启动 Inno Setup 静默覆盖安装并在完成后自动重启 ViewRS。
 #[cfg(target_os = "windows")]
 pub fn launch_windows_silent_installer(installer_path: &Path) -> Result<(), String> {
+    let install_dir = windows_installed_dir();
+    let args = build_inno_silent_args(install_dir.as_deref());
     Command::new(installer_path)
-        .args([
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/CLOSEAPPLICATIONS",
-            "/NORESTART",
-            "/CURRENTUSER",
-            "/AUTOUPDATE",
-        ])
+        .args(args)
         .spawn()
         .map(|_| ())
         .map_err(|err| format!("启动静默安装程序失败：{err}"))
@@ -1333,6 +1377,24 @@ mod tests {
         assert!(is_check_due(Some(now - AUTO_CHECK_INTERVAL_SECS), now));
         // 时钟回拨时允许重新检查，防止永久卡死
         assert!(is_check_due(Some(now + 3600), now));
+    }
+
+    #[test]
+    fn inno_silent_args_preserve_custom_install_dir() {
+        let dir = Path::new("D:/Apps/ViewRS Portable Test");
+        let args = build_inno_silent_args(Some(dir));
+        assert!(args.iter().any(|a| a == "/AUTOUPDATE"));
+        assert!(args.iter().any(|a| a == &format!("/DIR={}", dir.display())));
+        let args_none = build_inno_silent_args(None);
+        assert!(!args_none.iter().any(|a| a.starts_with("/DIR=")));
+
+        let tmp = std::env::temp_dir().join(format!("viewrs-inno-check-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).expect("create tmp dir");
+        assert!(!dir_has_inno_uninstaller(&tmp));
+        fs::write(tmp.join("unins000.exe"), b"").expect("write dummy uninstaller");
+        assert!(dir_has_inno_uninstaller(&tmp));
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

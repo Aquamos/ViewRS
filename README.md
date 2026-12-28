@@ -379,6 +379,8 @@ cargo build --release
 
 欢迎通过 [Issues](https://github.com/pandaJS404/ViewRS/issues) 提交 bug 反馈与功能建议，或在 [Discussions](https://github.com/pandaJS404/ViewRS/discussions) 参与交流。
 
+如果 ViewRS 对你有帮助，欢迎在 [爱发电（Afdian）](https://afdian.com/a/viewRS) 支持持续维护（微信 / 支付宝）。
+
 ## 开源协议
 
 - 原创源码采用 **MIT License**，详见 [`LICENSE`](LICENSE)。

@@ -289,6 +289,7 @@ start explorer.exe
 
 - [Changelog](CHANGELOG.md) · [Testing Guide](TESTING.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 - Report bugs or suggest features in [Issues](https://github.com/pandaJS404/ViewRS/issues), or chat in [Discussions](https://github.com/pandaJS404/ViewRS/discussions).
+- If you find ViewRS helpful, you can support ongoing development on [Afdian (爱发电)](https://afdian.com/a/viewRS).
 
 ## License
 

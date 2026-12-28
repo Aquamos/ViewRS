@@ -157,6 +157,7 @@ Linux（Ubuntu / Debian）の事前パッケージは [`README.en.md`](README.en
 ## 関連ドキュメント
 
 - [変更履歴](CHANGELOG.md) · [テストガイド](TESTING.md) · [コントリビューション](CONTRIBUTING.md) · [セキュリティ](SECURITY.md) · [行動規範](CODE_OF_CONDUCT.md) · [サードパーティライセンス](THIRD_PARTY_NOTICES.md)
+- ViewRS がお役に立ちましたら、[Afdian（愛発電）](https://afdian.com/a/viewRS) でのご支援も励みになります。
 
 ## ライセンス
 

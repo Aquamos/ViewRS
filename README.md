@@ -386,6 +386,8 @@ cargo build --release
 - 原创源码采用 **MIT License**，详见 [`LICENSE`](LICENSE)。
 - 第三方依赖库及 Clean-Room 参考项目协议详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
-## 代码签名致谢
+## 代码签名政策（Code Signing Policy）
 
-Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- **构建与审批角色（Team roles）**：仅仓库维护者与审批者（`pandaJS404` / SignPath 审核员）拥有提交构建与审批签名的权限；所有发布产物均通过 GitHub Actions 从本公开仓库源码自动构建。
+- **隐私声明（Privacy policy）**：本程序默认完全离线运行，不会向任何第三方传输你的图片或个人数据。仅在你主动点击「检查更新」或开启自动检查更新时，向 GitHub Releases / 更新镜像发起版本元数据请求。

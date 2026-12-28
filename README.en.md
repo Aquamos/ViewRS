@@ -296,6 +296,8 @@ start explorer.exe
 - Original source code is licensed under the **MIT License**. See [`LICENSE`](LICENSE).
 - Upstream dependency licenses and clean-room references are documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-## Code Signing
+## Code Signing Policy
 
-Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- **Committers and reviewers**: Only the repository maintainer (`pandaJS404`) has access to trigger builds and approve signing requests. All Windows release binaries are built directly from this public repository via GitHub Actions.
+- **Privacy policy**: ViewRS runs locally and does not transfer any user images or personal data to third parties. Network access occurs only when checking for updates (GitHub Releases / fallback update mirror).

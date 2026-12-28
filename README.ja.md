@@ -163,6 +163,8 @@ Linux（Ubuntu / Debian）の事前パッケージは [`README.en.md`](README.en
 
 - オリジナルソースコードは **MIT License** です。詳細は [`LICENSE`](LICENSE) を参照してください。
 
-## コード署名
+## コード署名ポリシー（Code Signing Policy）
 
-Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- **ビルドと承認ロール**：ビルドのトリガーおよび署名リクエストの承認権限は、リポジトリのメンテナー（`pandaJS404`）のみが保持します。すべての Windows バイナリは GitHub Actions 上でこの公開リポジトリから直接ビルドされます。
+- **プライバシーポリシー**：ViewRS はローカルで動作し、ユーザーの画像や個人データを第三者へ送信することはありません。通信が発生するのはアップデート確認時（GitHub Releases / 予備ミラー）のみです。

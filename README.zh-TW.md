@@ -152,6 +152,8 @@ cargo build --release --features avif
 - 如果 ViewRS 對你有幫助，歡迎在 [愛發電（Afdian）](https://afdian.com/a/viewRS) 支持持續維護。
 - 原創原始碼採用 **MIT License**，詳見 [`LICENSE`](LICENSE)。
 
-## 程式碼簽章致謝
+## 程式碼簽章政策（Code Signing Policy）
 
-Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- **建置與核准角色**：僅專案維護者（`pandaJS404`）有權觸發建置與核准簽章要求；所有 Windows 發行檔案皆由 GitHub Actions 直接從本公開儲存庫原始碼建置。
+- **隱私權聲明**：ViewRS 完全於本機離線運作，不會將任何使用者圖片或個人資料傳送給第三方。僅在檢查更新時連線至 GitHub Releases / 備援更新鏡像。

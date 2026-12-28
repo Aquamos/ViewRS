@@ -825,8 +825,9 @@ impl ViewRsApp {
     }
 
     pub(super) fn canvas_window_drag_active(&self) -> bool {
-        let drag_mode =
-            self.frameless_fit_mode || (self.settings.toolbar_disabled() && !self.peeking_top_bar);
+        let drag_mode = self.frameless_fit_mode
+            || ((self.settings.toolbar_disabled() || self.is_compact_window())
+                && !self.peeking_top_bar);
         drag_mode
             && !self.has_modal_dialog()
             && self.current_image.as_ref().is_some_and(|img| {
@@ -944,7 +945,9 @@ impl ViewRsApp {
         let was_hidden = !self.chrome_visible;
         let mut peek_changed = false;
         let mouse_y = f32::from(event.position.y);
-        if self.settings.toolbar_disabled() && !self.frameless_fit_mode && !self.has_modal_dialog()
+        if (self.settings.toolbar_disabled() || self.is_compact_window())
+            && !self.frameless_fit_mode
+            && !self.has_modal_dialog()
         {
             let next_peek = if self.peeking_top_bar {
                 mouse_y <= TOP_BAR_HEIGHT + 8.0
@@ -1002,7 +1005,7 @@ impl ViewRsApp {
             self.chrome_wake_anchor = None;
         }
 
-        self.mark_active();
+        self.last_activity = Instant::now();
         if !self.has_modal_dialog() {
             self.wake_chrome(cx);
             self.wake_nav_buttons(cx);

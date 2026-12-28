@@ -10,6 +10,7 @@ use gpui::{
 
 use super::ViewRsApp;
 use super::theme::{SettingsTab, ThemeMode, ThemePalette};
+use super::widgets::build_tooltip;
 use crate::associations;
 use crate::i18n::Locale;
 use crate::metadata::open_map_url;
@@ -339,11 +340,14 @@ impl ViewRsApp {
         let menu_bg = if is_dark { 0x1e2024 } else { 0xffffff };
         let selected_bg = if is_dark { 0x2c3444 } else { 0xeef3fb };
 
+        let compact = self.viewport_size.0 > 0.0 && self.viewport_size.0 < 760.0;
+        let popover_right = if compact { 99.0 } else { 107.0 };
+
         let mut list = div()
             .id("sort-dropdown-popover")
             .absolute()
             .top(px(226.0))
-            .right(px(107.0))
+            .right(px(popover_right))
             .w(px(120.0))
             .p_1()
             .rounded_lg()
@@ -624,8 +628,10 @@ impl ViewRsApp {
             ThemeMode::Light => "icons/sun.svg",
         };
         let is_dark = self.theme == ThemeMode::Dark;
+        let theme = self.theme;
         let active_tab = self.settings_tab;
         let has_update = self.available_update.is_some();
+        let compact = self.viewport_size.0 > 0.0 && self.viewport_size.0 < 760.0;
 
         let tab_label = |tab: SettingsTab| match tab {
             SettingsTab::Appearance => {
@@ -654,7 +660,6 @@ impl ViewRsApp {
             let mut row = div()
                 .id(id)
                 .h(px(36.0))
-                .px_3()
                 .rounded_lg()
                 .cursor_pointer()
                 .bg(rgb(if selected {
@@ -665,7 +670,6 @@ impl ViewRsApp {
                 .hover(move |s| s.bg(rgb(palette.hover_bg)))
                 .flex()
                 .items_center()
-                .justify_between()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;
                     this.show_sort_dropdown = false;
@@ -673,8 +677,32 @@ impl ViewRsApp {
                         this.ensure_assoc_cache_loaded(cx);
                     }
                     cx.notify();
-                }))
-                .child(
+                }));
+
+            if compact {
+                row = row
+                    .relative()
+                    .justify_center()
+                    .tooltip(build_tooltip(label, theme))
+                    .child(svg().path(icon).size(px(16.0)).text_color(rgb(if selected {
+                        palette.accent
+                    } else {
+                        palette.text_muted
+                    })));
+                if show_dot {
+                    row = row.child(
+                        div()
+                            .absolute()
+                            .top(px(7.0))
+                            .right(px(8.0))
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(rgb(palette.accent)),
+                    );
+                }
+            } else {
+                row = row.px_3().justify_between().child(
                     div()
                         .flex()
                         .items_center()
@@ -700,20 +728,40 @@ impl ViewRsApp {
                                 .child(label),
                         ),
                 );
-            if show_dot {
-                row = row.child(
-                    div()
-                        .w(px(6.0))
-                        .h(px(6.0))
-                        .rounded_full()
-                        .bg(rgb(palette.accent)),
-                );
+                if show_dot {
+                    row = row.child(
+                        div()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(rgb(palette.accent)),
+                    );
+                }
             }
             row
         };
 
-        let sidebar = div()
-            .w(px(184.0))
+        let mut sidebar_header = div().h(px(52.0)).flex().items_center();
+        sidebar_header = if compact {
+            sidebar_header
+                .justify_center()
+                .child(img("app-icon.png").w(px(20.0)).h(px(20.0)).flex_shrink_0())
+        } else {
+            sidebar_header
+                .px_4()
+                .gap_2p5()
+                .child(img("app-icon.png").w(px(18.0)).h(px(18.0)).flex_shrink_0())
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(palette.text_primary))
+                        .child(locale.pick("设置", "設定", "Settings", "設定")),
+                )
+        };
+
+        let mut sidebar = div()
+            .w(px(if compact { 56.0 } else { 184.0 }))
             .flex_shrink_0()
             .h_full()
             .bg(rgb(palette.surface_bg))
@@ -721,25 +769,10 @@ impl ViewRsApp {
             .border_color(rgb(palette.border_color))
             .flex()
             .flex_col()
+            .child(sidebar_header)
             .child(
                 div()
-                    .h(px(52.0))
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .child(img("app-icon.png").w(px(18.0)).h(px(18.0)).flex_shrink_0())
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.text_primary))
-                            .child(locale.pick("设置", "設定", "Settings", "設定")),
-                    ),
-            )
-            .child(
-                div()
-                    .px_2p5()
+                    .px(px(if compact { 8.0 } else { 10.0 }))
                     .py_1()
                     .flex()
                     .flex_col()
@@ -779,8 +812,10 @@ impl ViewRsApp {
                         tab_label(SettingsTab::About),
                         has_update,
                     )),
-            )
-            .child(
+            );
+
+        if !compact {
+            sidebar = sidebar.child(
                 div()
                     .mt_auto()
                     .px_4()
@@ -789,6 +824,7 @@ impl ViewRsApp {
                     .text_color(rgb(palette.text_muted))
                     .child(format!("ViewRS v{}", updater::CURRENT_VERSION)),
             );
+        }
 
         let page_title = tab_label(active_tab);
 
@@ -796,7 +832,7 @@ impl ViewRsApp {
             .id("settings-scroll-body")
             .flex_1()
             .overflow_y_scroll()
-            .px_6()
+            .px(px(if compact { 16.0 } else { 24.0 }))
             .py_5()
             .flex()
             .flex_col()
@@ -872,8 +908,10 @@ impl ViewRsApp {
 
         let panel = div()
             .id("assoc-dialog-panel")
-            .w(px(740.0))
-            .h(px(540.0))
+            .w_full()
+            .max_w(px(740.0))
+            .h_full()
+            .max_h(px(540.0))
             .rounded_xl()
             .bg(rgb(palette.canvas_bg))
             .border_1()
@@ -888,6 +926,7 @@ impl ViewRsApp {
             .id("assoc-dialog-backdrop")
             .absolute()
             .inset_0()
+            .p_3()
             .bg(overlay_bg)
             .flex()
             .items_center()

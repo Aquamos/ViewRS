@@ -24,15 +24,23 @@ use crate::settings::ToolbarPosition;
 use crate::viewer::{FitMode, ZOOM_STEP};
 
 impl ViewRsApp {
+    pub(super) fn is_compact_window(&self) -> bool {
+        let (w, h) = self.viewport_size;
+        (w > 0.0 && w < 500.0) || (h > 0.0 && h < 340.0)
+    }
+
     pub(super) fn chrome_is_overlay(&self, is_fullscreen: bool) -> bool {
-        is_fullscreen || self.frameless_fit_mode || self.settings.toolbar_hide_secs != 0
+        is_fullscreen
+            || self.frameless_fit_mode
+            || self.settings.toolbar_hide_secs != 0
+            || self.is_compact_window()
     }
 
     pub(super) fn should_show_chrome(&self) -> bool {
         if self.frameless_fit_mode {
             return false;
         }
-        if self.settings.toolbar_disabled() {
+        if self.settings.toolbar_disabled() || self.is_compact_window() {
             return self.peeking_top_bar || self.has_modal_dialog() || self.show_info;
         }
         self.chrome_visible

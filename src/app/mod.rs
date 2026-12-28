@@ -42,7 +42,7 @@ use crate::i18n::Locale;
 use crate::metadata::ImageMetadata;
 use crate::print;
 use crate::scanner;
-use crate::settings::{self, AppSettings, TransitionMode};
+use crate::settings::{self, AppSettings, ToolbarWakeMode, TransitionMode};
 use crate::updater::{self, UpdateInfo};
 use crate::viewer::Viewport;
 
@@ -438,6 +438,11 @@ impl ViewRsApp {
     }
 
     fn mark_active(&mut self) {
+        if self.settings.toolbar_wake_mode == ToolbarWakeMode::MouseOnly
+            && self.settings.toolbar_hide_timeout().is_some()
+        {
+            return;
+        }
         self.last_activity = Instant::now();
         if !self.settings.toolbar_disabled() {
             self.chrome_visible = true;

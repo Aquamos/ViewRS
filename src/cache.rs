@@ -24,6 +24,8 @@ pub const PRELOAD_RADIUS: usize = 2;
 const PRELOAD_WORKERS: usize = 2;
 /// 后台预加载跳过超过该文件大小的超大原图（20 MiB），切图时按需解码。
 const MAX_PRELOAD_FILE_BYTES: u64 = 20 * 1024 * 1024;
+/// 后台缩略图跳过超过该文件大小的超大原图（64 MiB），防止 1.9 GB 级 TIFF 被整文件读爆内存。
+const MAX_THUMB_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// 缩略图最长边（像素），保证缩略图清晰度与极低内存占用。
 pub const THUMBNAIL_MAX_EDGE: u32 = 160;
 
@@ -515,6 +517,12 @@ impl ThumbnailLoader {
                                 THUMBNAIL_MAX_EDGE,
                             );
                             thumbs.insert(path, thumb);
+                            continue;
+                        }
+                        let skip_large =
+                            std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_THUMB_FILE_BYTES);
+                        if skip_large {
+                            log::debug!("后台缩略图跳过超大文件 {}", path.display());
                             continue;
                         }
                         match decoder::decode_thumbnail_file(&path, THUMBNAIL_MAX_EDGE) {

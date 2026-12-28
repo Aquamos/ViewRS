@@ -146,7 +146,8 @@ impl ImageMetadata {
             self.ai = extract_exif_ai_metadata(&exif, self.software.as_deref());
         }
 
-        if let Ok(bytes) = fs::read(path) {
+        // 限制只读文件前 4 MiB 扫描 PNG/XMP AI 元数据，避免对 1.9 GB 超大 TIFF 执行整文件 fs::read 吃爆内存。
+        if let Ok(bytes) = read_file_prefix(path, 4 * 1024 * 1024) {
             let is_png = self.format_label.eq_ignore_ascii_case("PNG")
                 || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
                 || path
@@ -843,8 +844,28 @@ fn extract_json_scalar(json: &str, key: &str) -> Option<String> {
     (!token.is_empty()).then(|| token.to_owned())
 }
 
+fn read_file_prefix(path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = File::open(path)?;
+    let cap = file
+        .metadata()
+        .map(|m| m.len().min(max_bytes) as usize)
+        .unwrap_or(0);
+    let mut buf = Vec::with_capacity(cap);
+    file.take(max_bytes).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
 fn read_exif(path: &Path) -> Option<Exif> {
+    // 超过 64 MiB 的超大文件（尤其是百兆/GB 级 TIFF，kamadak-exif 会对 TIFF 执行 read_to_end）
+    // 改为仅读取前 2 MiB 头部解析 EXIF，避免打开信息面板时瞬间吃爆数 GB 内存。
     let file = File::open(path).ok()?;
+    let file_len = file.metadata().ok().map_or(0, |m| m.len());
+    if file_len > 64 * 1024 * 1024 {
+        let prefix = read_file_prefix(path, 2 * 1024 * 1024).ok()?;
+        let mut cursor = std::io::Cursor::new(prefix);
+        return Reader::new().read_from_container(&mut cursor).ok();
+    }
     let mut reader = BufReader::new(file);
     Reader::new().read_from_container(&mut reader).ok()
 }

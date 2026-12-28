@@ -585,19 +585,9 @@ impl ViewRsApp {
             self.metadata.as_ref().map(|m| {
                 let summary = if show_top_tools {
                     if rot_deg != 0 {
-                        format!(
-                            "{} × {}  ·  {}%  ·  {rot_deg}°",
-                            m.width,
-                            m.height,
-                            self.viewport.zoom_percent()
-                        )
+                        format!("{rot_deg}°")
                     } else {
-                        format!(
-                            "{} × {}  ·  {}%",
-                            m.width,
-                            m.height,
-                            self.viewport.zoom_percent()
-                        )
+                        String::new()
                     }
                 } else if rot_deg != 0 {
                     format!(
@@ -844,7 +834,7 @@ impl ViewRsApp {
                                 )
                                 .child(file_name),
                         );
-                        if show_top_meta {
+                        if show_top_meta && !meta_summary.is_empty() {
                             let meta_el = div()
                                 .h_full()
                                 .flex()

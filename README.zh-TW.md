@@ -151,3 +151,7 @@ cargo build --release --features avif
 - [更新日誌](CHANGELOG.md) · [測試指南](TESTING.md) · [貢獻指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [行為準則](CODE_OF_CONDUCT.md) · [第三方聲明](THIRD_PARTY_NOTICES.md)
 - 如果 ViewRS 對你有幫助，歡迎在 [愛發電（Afdian）](https://afdian.com/a/viewRS) 支持持續維護。
 - 原創原始碼採用 **MIT License**，詳見 [`LICENSE`](LICENSE)。
+
+## 程式碼簽章致謝
+
+Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).

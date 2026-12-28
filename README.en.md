@@ -295,3 +295,7 @@ start explorer.exe
 
 - Original source code is licensed under the **MIT License**. See [`LICENSE`](LICENSE).
 - Upstream dependency licenses and clean-room references are documented in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
+## Code Signing
+
+Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).

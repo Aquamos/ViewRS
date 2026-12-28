@@ -385,3 +385,7 @@ cargo build --release
 
 - 原创源码采用 **MIT License**，详见 [`LICENSE`](LICENSE)。
 - 第三方依赖库及 Clean-Room 参考项目协议详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+## 代码签名致谢
+
+Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).

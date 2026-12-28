@@ -162,3 +162,7 @@ Linux（Ubuntu / Debian）の事前パッケージは [`README.en.md`](README.en
 ## ライセンス
 
 - オリジナルソースコードは **MIT License** です。詳細は [`LICENSE`](LICENSE) を参照してください。
+
+## コード署名
+
+Free code signing on Windows provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).

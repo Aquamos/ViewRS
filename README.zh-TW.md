@@ -2,7 +2,7 @@
   <img src="assets/icon.png" alt="ViewRS Logo" width="96" height="96" />
   <h1>ViewRS</h1>
   <p><strong>極簡、跨平台、GPU 加速的桌面圖片檢視器</strong></p>
-  <p>基於 Rust 與 <a href="https://github.com/zed-industries/gpui">GPUI</a> 建構 · 零 <code>unsafe</code> · 單檔內嵌資源 · 相容 Windows 相片標準快捷鍵</p>
+  <p>基於 Rust 與 <a href="https://github.com/zed-industries/gpui">GPUI</a> 建構 · 主程式零 <code>unsafe</code> · 億級像素與超長圖直開 · 系統原生 OCR · 相容 Windows 相片快捷鍵</p>
 
   <p>
     <a href="README.md">简体中文</a> ·
@@ -38,7 +38,7 @@
 
 ---
 
-**ViewRS** 是一款專注於「打開即看、輕量克制、流暢順手」的開源圖片檢視器。採用霧面純色 Gemini 極簡雙主題（零玻璃模糊開銷、`1px` 細邊框），將系統標題列與 `52px` 單行工具列融為一體，提供高效能 GPU 渲染與完整日常看圖、編輯、轉檔與列印體驗。
+**ViewRS** 是一款專注於「打開即看、輕量克制、流暢順手」的開源圖片檢視器。採用霧面純色 Gemini 極簡雙主題（零玻璃模糊開銷、`1px` 細邊框），將系統標題列與單行工具列融為一體，支援超長圖壓縮分段切片、億級像素串流解碼、高分屏真 `1:1` 銳化、系統原生 OCR 實況文字、標準全螢幕投影片，以及完整日常編輯、轉檔與列印體驗。
 
 ## 介面預覽
 
@@ -121,7 +121,7 @@
 前往 [**GitHub Releases**](https://github.com/pandaJS404/ViewRS/releases) 下載對應平台安裝包（Windows `setup.exe` / `.msi` / `.zip`、macOS `.dmg` / `.tar.gz`、Linux `.deb` / `.tar.gz`）。
 
 > [!TIP]
-> **首次啟動安全提示（開源專案暫未購買商業程式碼簽章憑證）**：
+> **首次啟動安全提示（Windows 正式程式碼簽章憑證正由 SignPath Foundation 審核簽發中）**：
 > - **Windows（SmartScreen 提示「已保護您的電腦」）**：點選 **「其他資訊」→「仍要執行」**（各版本均附 `.sha256` 校驗檔）。
 > - **macOS（提示「已損毀」或「無法驗證開發者」）**：對 `ViewRS.app` 按右鍵 → **「打開」**；若仍被攔截，請在終端機執行一次：
 >   ```bash

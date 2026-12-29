@@ -2,7 +2,7 @@
   <img src="assets/icon.png" alt="ViewRS Logo" width="96" height="96" />
   <h1>ViewRS</h1>
   <p><strong>A Fast, Minimalist, GPU-Accelerated Cross-Platform Image Viewer</strong></p>
-  <p>Built with Rust &amp; <a href="https://github.com/zed-industries/gpui">GPUI</a> · Zero <code>unsafe</code> · Single-binary embedded assets · Windows Photos shortcuts</p>
+  <p>Built with Rust &amp; <a href="https://github.com/zed-industries/gpui">GPUI</a> · Zero <code>unsafe</code> in <code>src/</code> · Ultra-long &amp; gigapixel ready · OS-native OCR · Windows Photos shortcuts</p>
 
   <p>
     <a href="README.md">简体中文</a> ·
@@ -40,7 +40,7 @@
 
 ---
 
-**ViewRS** is an open-source image viewer designed to stay fast, calm, and distraction-free. It pairs a matte Gemini-inspired dual theme (flat solid surfaces, `1px` borders, zero blur overhead) with an integrated single-row titlebar, background thumbnail & image preloading, and muscle-memory **Windows Photo Viewer / Windows Photos** shortcuts.
+**ViewRS** is an open-source image viewer built to stay fast, calm, and distraction-free. It pairs a matte Gemini-inspired dual theme (flat solid surfaces, `1px` borders, zero blur overhead) with an integrated single-row titlebar, streaming decode &amp; ultra-long strip tiling, HiDPI pixel-exact `1:1` zoom sharpening, OS-native Live Text OCR, immersive fullscreen slideshow, and muscle-memory **Windows Photo Viewer / Windows Photos** shortcuts.
 
 ## Screenshots
 
@@ -84,7 +84,7 @@
 
 ### Feature Comparison: ViewRS vs Windows 11 Photos
 
-| Feature | ViewRS (`v0.2.26`) | Windows 11 Photos |
+| Feature | ViewRS | Windows 11 Photos |
 | --- | --- | --- |
 | **Common raster formats** (JPG/PNG/WebP/GIF/BMP/TIFF/ICO/QOI/PNM/TGA) | ✅ Built-in | ✅ |
 | **SVG / SVGZ & JPEG XL (`.jxl`)** | ✅ Built-in (`resvg` / `jxl-oxide`) | ⚠️ Partial / extension required |
@@ -177,7 +177,7 @@
    - **Linux**: Run `sudo apt install ./ViewRS-*-linux-x64.deb`.
 
 > [!TIP]
-> **First-launch note (open-source builds are currently unsigned / ad-hoc signed)**:
+> **First-launch note (Windows release code-signing certificate via SignPath Foundation is pending approval)**:
 > - **Windows (SmartScreen "Windows protected your PC")**: Click **More info → Run anyway**. Every release includes `.sha256` checksum files for verification.
 > - **macOS (Gatekeeper "damaged" or "unverified developer")**: Right-click `ViewRS.app` → **Open**, or run once in Terminal:
 >   ```bash

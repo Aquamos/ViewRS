@@ -2,7 +2,7 @@
   <img src="assets/icon.png" alt="ViewRS Logo" width="96" height="96" />
   <h1>ViewRS</h1>
   <p><strong>极简、跨平台、GPU 加速的桌面图片查看器</strong></p>
-  <p>基于 Rust 与 <a href="https://github.com/zed-industries/gpui">GPUI</a> 构建 · 零 <code>unsafe</code> · 单文件内嵌资源 · 兼容 Windows 照片标准快捷键</p>
+  <p>基于 Rust 与 <a href="https://github.com/zed-industries/gpui">GPUI</a> 构建 · 主程序零 <code>unsafe</code> · 亿级像素与超长图直开 · 系统原生 OCR · 兼容 Windows 照片快捷键</p>
 
   <p>
     <strong>简体中文</strong> ·
@@ -40,7 +40,11 @@
 
 ---
 
-**ViewRS** 是一款专注于「打开即看、轻量克制、丝滑顺手」的开源图片查看器。采用哑光纯色 Gemini 极简双主题（零玻璃模糊开销、`1px` 细边框），将系统标题栏与 `52px` 单行工具栏融为一体，并在后台自动完成目录扫描、缩略图渲染与邻近原图预加载。
+**ViewRS** 是一款专注于「打开即看、轻量克制、丝滑顺手」的开源图片查看器。采用哑光纯色 Gemini 极简双主题（零玻璃模糊开销、`1px` 细边框），将系统标题栏与单行工具栏融为一体，并在后台自动完成目录扫描、缩略图渲染与邻近原图预加载。
+
+- 面对日常照片：秒开、省内存、零广告、启动零网络请求；
+- 面对超长条漫 / 亿级像素 / 1.9 GB 古籍长卷：流式跳行下采样、压缩分段切片与高分屏真 `1:1` 视口锐化；
+- 面对日常办公：系统原生 OCR 实况文本、全屏沉浸幻灯片、EXIF / GPS / AI 参数解析、轻量裁剪、批量转码与单作业多页打印。
 
 > 如果你厌倦了启动缓慢、广告冗余或功能臃肿的看图软件，ViewRS 提供了一套干净、原生、跨平台的替代方案。
 
@@ -86,7 +90,7 @@
 
 ### 功能对比：ViewRS vs Windows 11 照片
 
-| 功能维度 | ViewRS（`v0.2.26`） | Windows 11 照片 |
+| 功能维度 | ViewRS | Windows 11 照片 |
 | --- | --- | --- |
 | **基础光栅格式**（JPG/PNG/WebP/GIF/BMP/TIFF/ICO/QOI/PNM/TGA） | ✅ 原生内置 | ✅ |
 | **SVG / SVGZ 与 JPEG XL（`.jxl`）** | ✅ 默认内置（`resvg` / `jxl-oxide`） | ⚠️ 部分需扩展或不支持 |
@@ -199,7 +203,7 @@
    - **Linux**：运行 `sudo apt install ./ViewRS-*-linux-x64.deb`（自动注册应用菜单图标与文件关联）。
 
 > [!TIP]
-> **首次启动安全提示（开源软件暂未购买商业代码签名证书）**：
+> **首次启动安全提示（Windows 正式代码签名证书由 SignPath Foundation 审核签发中）**：
 > - **Windows（SmartScreen 提示「已保护你的电脑」）**：点击 **「更多信息」→「仍要运行」**（所有发布包均附 `.sha256` 校验文件供核验）。
 > - **macOS（提示「已损坏」或「无法验证开发者」）**：右键 `ViewRS.app` → **「打开」**；若仍拦截，在终端执行一次：
 >   ```bash

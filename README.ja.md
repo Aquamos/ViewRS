@@ -2,7 +2,7 @@
   <img src="assets/icon.png" alt="ViewRS Logo" width="96" height="96" />
   <h1>ViewRS</h1>
   <p><strong>高速・ミニマル・GPU アクセラレーション対応のクロスプラットフォーム画像ビューアー</strong></p>
-  <p>Rust &amp; <a href="https://github.com/zed-industries/gpui">GPUI</a> 製 · <code>unsafe</code> ゼロ · 単一バイナリ内蔵リソース · Windows フォト標準ショートカット互換</p>
+  <p>Rust &amp; <a href="https://github.com/zed-industries/gpui">GPUI</a> 製 · <code>src/</code> <code>unsafe</code> ゼロ · 超長画像・億画素級対応 · OS ネイティブ OCR · Windows フォト互換</p>
 
   <p>
     <a href="README.md">简体中文</a> ·
@@ -29,7 +29,7 @@
 
 ---
 
-**ViewRS** は、フラットで落ち着いたマット調のデュアルテーマ（ブラー負荷なし、`1px` ボーダー）と一体型タイトルバーを備えた軽量画像ビューアーです。
+**ViewRS** は、フラットで落ち着いたマット調のデュアルテーマ（ブラー負荷なし、`1px` ボーダー）と一体型タイトルバーを備えた軽量・省メモリな画像ビューアーです。超長縦画像の圧縮分割タイリング、億画素級／大容量 TIFF のストリーミングデコード、HiDPI 真 `1:1` 描画・拡大シャープ化、OS ネイティブ OCR テキスト認識、没入型フルスクリーンスライドショーに対応しています。
 
 ## スクリーンショット
 
@@ -72,7 +72,7 @@
 
 ### Windows 11 フォトとの機能比較
 
-| 機能 | ViewRS（`v0.2.26`） | Windows 11 フォト |
+| 機能 | ViewRS | Windows 11 フォト |
 | --- | --- | --- |
 | **基本フォーマット**（JPG/PNG/WebP/GIF/BMP/TIFF/ICO/QOI/PNM/TGA） | ✅ 標準内蔵 | ✅ |
 | **SVG / SVGZ・JPEG XL（`.jxl`）** | ✅ 標準内蔵 | ⚠️ 一部拡張が必要 |
@@ -128,7 +128,7 @@
 2. インストールまたは展開して `viewrs` を起動します。
 
 > [!TIP]
-> **初回起動時のセキュリティ警告について（オープンソースのため商用コード署名は未付与です）**：
+> **初回起動時のセキュリティ警告について（Windows 向け正規コード署名証明書は SignPath Foundation にて審査・発行待ちです）**：
 > - **Windows（SmartScreen「Windows によって PC が保護されました」）**：**「詳細情報」→「実行」**をクリックしてください（全リリースに `.sha256` チェックサムを同梱しています）。
 > - **macOS（Gatekeeper「壊れている」/「開発元を検証できない」）**：`ViewRS.app` を右クリック → **「開く」**。それでも起動できない場合はターミナルで一度実行してください：
 >   ```bash

@@ -70,12 +70,12 @@
 ## Why ViewRS
 
 <p align="center">
-  <img src="docs/images/benchmark-vs-photos.webp" alt="ViewRS v0.2.26 vs Windows 11 Photos Benchmark" width="100%" />
+  <img src="docs/promo/compare-en.webp" alt="ViewRS vs Windows 11 Photos Comparison" width="640" />
 </p>
 
 | Metric (lower is better) | ViewRS `v0.2.26` | Windows 11 Photos | Difference |
 | --- | --- | --- | --- |
-| **Disk Footprint** | **16.51 MB** (single binary incl. SVG/JXL & 23 icons) | 881.2 MB | **53.4× smaller** (-98.1%) |
+| **Disk Footprint** | **20.94 MB** (single binary incl. SVG/JXL/OCR/AVIF & 29 icons) | 881.2 MB | **42.1× smaller** (-97.6%) |
 | **Window Ready Time (median of 5)** | **124 ms** (124–125 ms) | 348 ms (333–348 ms) | **2.8× faster** (-64.4%) |
 | **Private WS RAM — JPEG** | **30.3 MB** (1 process) | 142.0 MB (2 processes) | **4.7× less** (-78.7%) |
 | **Private WS RAM — 4K PNG Folder** | **50.6 MB** (1 process) | 184.7 MB (2 processes) | **3.7× less** (-72.6%) |

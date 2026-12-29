@@ -59,12 +59,12 @@
 ## 実測パフォーマンス（vs Windows 11 フォト）
 
 <p align="center">
-  <img src="docs/images/benchmark-vs-photos.webp" alt="ViewRS v0.2.26 vs Windows 11 フォト 実測比較" width="100%" />
+  <img src="docs/promo/compare-en.webp" alt="ViewRS vs Windows 11 フォト 比較" width="640" />
 </p>
 
 | 指標（低いほど優秀） | ViewRS `v0.2.26` | Windows 11 フォト | 比較 |
 | --- | --- | --- | --- |
-| **インストール容量** | **16.51 MB**（単一バイナリ） | 881.2 MB | **53.4× 小さい** |
+| **インストール容量** | **20.94 MB**（単一バイナリ） | 881.2 MB | **42.1× 小さい** |
 | **起動時間（5 回中央値）** | **124 ms**（124–125 ms） | 348 ms（333–348 ms） | **2.8× 高速** |
 | **専用メモリ `PrivateWS`（JPEG）** | **30.3 MB**（1 プロセス） | 142.0 MB（2 プロセス） | **4.7× 省メモリ** |
 | **専用メモリ `PrivateWS`（4K PNG）** | **50.6 MB**（1 プロセス） | 184.7 MB（2 プロセス） | **3.7× 省メモリ** |

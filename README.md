@@ -76,12 +76,12 @@
 ## 为什么选择 ViewRS
 
 <p align="center">
-  <img src="docs/images/benchmark-vs-photos.webp" alt="ViewRS v0.2.26 与 Windows 11 照片实测性能对比" width="100%" />
+  <img src="docs/promo/compare.webp" alt="ViewRS 与 Windows 11 照片实测性能对比" width="640" />
 </p>
 
 | 实测指标（数值越低越好） | ViewRS `v0.2.26` | Windows 11 照片 | 优势 |
 | --- | --- | --- | --- |
-| **安装体积** | **16.51 MB**（单文件，含 SVG/JXL 与 23 图标） | 881.2 MB | **小 53.4×**（节省 98.1%） |
+| **安装体积** | **20.94 MB**（单文件，含 SVG/JXL/OCR/AVIF 与 29 图标） | 881.2 MB | **小 42.1×**（节省 97.6%） |
 | **窗口就绪耗时（5 轮中位数）** | **124 ms**（124–125 ms） | 348 ms（333–348 ms） | **快 2.8×**（节省 64.4%） |
 | **专用内存 `PrivateWS`（标准 JPEG）** | **30.3 MB**（1 进程） | 142.0 MB（2 进程） | **省 4.7×**（降低 78.7%） |
 | **专用内存 `PrivateWS`（4K PNG 目录）** | **50.6 MB**（1 进程） | 184.7 MB（2 进程） | **省 3.7×**（降低 72.6%） |

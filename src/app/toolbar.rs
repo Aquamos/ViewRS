@@ -449,6 +449,7 @@ impl ViewRsApp {
                 cx.listener(|this, _, _, cx| {
                     this.show_info = !this.show_info;
                     if this.show_info {
+                        this.show_ocr_panel = false;
                         this.ensure_metadata_details_loaded();
                     }
                     cx.notify();
@@ -1147,7 +1148,60 @@ impl ViewRsApp {
             .justify_end();
 
         if has_files {
-            let mut zoom_bar = div().flex().items_center().gap_1().flex_shrink_0();
+            let ocr_active = self.show_ocr_panel;
+            let ocr_tip = if ocr_active {
+                locale.pick(
+                    "退出文字识别（O）",
+                    "退出文字辨識（O）",
+                    "Exit Live Text (O)",
+                    "文字認識を終了 (O)",
+                )
+            } else {
+                locale.pick(
+                    "识别文字（O）",
+                    "辨識文字（O）",
+                    "Recognize Text (O)",
+                    "文字認識 (O)",
+                )
+            };
+            let mut ocr_btn = div()
+                .id("bottom-ocr-btn")
+                .tooltip(build_tooltip(ocr_tip, self.theme))
+                .w(px(28.0))
+                .h(px(28.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(move |style| style.bg(rgb(palette.hover_bg)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_ocr_panel(cx);
+                }))
+                .child(
+                    svg()
+                        .path("icons/scan-text.svg")
+                        .size(px(15.0))
+                        .flex_shrink_0()
+                        .text_color(rgb(if ocr_active {
+                            palette.accent
+                        } else {
+                            palette.text_primary
+                        })),
+                );
+            if ocr_active {
+                ocr_btn = ocr_btn.bg(rgb(palette.active_bg));
+            }
+
+            let mut zoom_bar = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .flex_shrink_0()
+                .child(ocr_btn)
+                .child(toolbar_divider(palette));
             if show_zoom_step_btns {
                 zoom_bar = zoom_bar.child(
                     div()

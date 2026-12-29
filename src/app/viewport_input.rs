@@ -668,6 +668,15 @@ impl ViewRsApp {
             cx.notify();
             return;
         }
+        if self.show_ocr_panel {
+            if self.has_ocr_selection_to_copy() {
+                self.clear_ocr_selection();
+                cx.notify();
+            } else {
+                self.close_ocr_panel(cx);
+            }
+            return;
+        }
         if self.show_info {
             self.show_info = false;
             cx.notify();

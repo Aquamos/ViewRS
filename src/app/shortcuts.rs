@@ -227,6 +227,13 @@ pub(super) const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 tokens: &[Combo("{SEC}+C")],
             },
             ShortcutEntry {
+                label_cn: "识别文字 (OCR)",
+                label_tw: "辨識文字 (OCR)",
+                label_en: "Recognize Text (OCR)",
+                label_ja: "文字認識 (OCR)",
+                tokens: &[Literal("O")],
+            },
+            ShortcutEntry {
                 label_cn: "编辑",
                 label_tw: "編輯",
                 label_en: "Edit",

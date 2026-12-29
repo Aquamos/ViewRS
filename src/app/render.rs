@@ -16,9 +16,9 @@ use super::widgets::build_tooltip;
 use crate::actions::{
     ActualSize, ConfirmDialog, CopyImage, Escape, FirstImage, FitWindow, LastImage, NextImage,
     OpenAssociations, OpenEditor, OpenExport, OpenExternalEditor, OpenFile, OpenFolder, PrevImage,
-    PrintImage, RenameFile, RotateCcw, RotateCw, ToggleAlwaysOnTop, ToggleAnimation,
-    ToggleCheckerboard, ToggleFilmstrip, ToggleFitOrActual, ToggleFramelessFit, ToggleFullscreen,
-    ToggleInfo, ToggleSlideshow, ToggleTheme, TrashImage, ZoomIn, ZoomOut,
+    PrintImage, RenameFile, RotateCcw, RotateCw, RunOcr, SelectAllText, ToggleAlwaysOnTop,
+    ToggleAnimation, ToggleCheckerboard, ToggleFilmstrip, ToggleFitOrActual, ToggleFramelessFit,
+    ToggleFullscreen, ToggleInfo, ToggleSlideshow, ToggleTheme, TrashImage, ZoomIn, ZoomOut,
 };
 use crate::cache::THUMBNAIL_MAX_EDGE;
 use crate::decoder::Rotation;
@@ -153,6 +153,7 @@ impl Render for ViewRsApp {
         } else if let Some(timeout) = self.settings.toolbar_hide_timeout() {
             if self.current_image.is_some()
                 && !self.show_info
+                && !self.show_ocr_panel
                 && !self.has_modal_dialog()
                 && !self.is_dragging
                 && !self.chrome_hovered
@@ -378,7 +379,16 @@ impl Render for ViewRsApp {
             }))
             .on_action(cx.listener(|this, _: &CopyImage, _, cx| {
                 if !this.has_modal_dialog() {
-                    this.copy_current_to_clipboard(cx);
+                    if this.has_ocr_selection_to_copy() {
+                        this.copy_ocr_selection_or_all(cx);
+                    } else {
+                        this.copy_current_to_clipboard(cx);
+                    }
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectAllText, _, cx| {
+                if !this.has_modal_dialog() && this.show_ocr_panel {
+                    this.select_all_ocr_text(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &PrintImage, w, cx| {
@@ -398,9 +408,15 @@ impl Render for ViewRsApp {
                 this.mark_active();
                 this.show_info = !this.show_info;
                 if this.show_info {
+                    this.show_ocr_panel = false;
                     this.ensure_metadata_details_loaded();
                 }
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &RunOcr, _, cx| {
+                if !this.has_modal_dialog() {
+                    this.toggle_ocr_panel(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleCheckerboard, _, cx| {
                 if this.has_modal_dialog() {
@@ -619,6 +635,22 @@ impl Render for ViewRsApp {
             }
 
             frame = frame.child(img(active_render_image).size_full());
+            if self.show_ocr_panel && !self.has_modal_dialog() {
+                let frame_w = draw_w * anim_scale;
+                let frame_h = draw_h * anim_scale;
+                let win_size = window.viewport_size();
+                let stage_w = f32::from(win_size.width).max(1.0);
+                let stage_h = (f32::from(win_size.height) - top_inset - bottom_inset).max(1.0);
+                let frame_left = (stage_w - frame_w) * 0.5 + pan_x + anim_dx;
+                let frame_top = top_inset + (stage_h - frame_h) * 0.5 + pan_y;
+                frame = frame.child(self.render_ocr_image_overlay(
+                    (frame_left, frame_top),
+                    frame_w,
+                    frame_h,
+                    palette,
+                    cx,
+                ));
+            }
 
             // 独立 Flex 画布舞台：pan_x / pan_y 为 0 时严格水平垂直居中，不再依赖易陈旧的绝对坐标。
             let mut stage = div()
@@ -939,6 +971,10 @@ impl Render for ViewRsApp {
 
         if self.info_fade.is_visible() && self.metadata.is_some() {
             canvas = canvas.child(self.render_info_overlay(palette, self.info_fade.value(), cx));
+        }
+
+        if self.show_ocr_panel && self.ocr_loading && !self.has_modal_dialog() {
+            canvas = canvas.child(self.render_ocr_floating_bar(palette, cx));
         }
 
         if let Some(menu_pos) = self.context_menu_pos

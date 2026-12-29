@@ -8,6 +8,7 @@ mod editor_dialog;
 mod export_dialog;
 mod file_dialogs;
 mod motion;
+mod ocr_panel;
 mod print_dialog;
 mod render;
 mod settings_dialog;
@@ -40,6 +41,7 @@ use crate::decoder::{self, DecodedImage, Rotation};
 use crate::editor::{EditAdjustments, ExportSettings};
 use crate::i18n::Locale;
 use crate::metadata::ImageMetadata;
+use crate::ocr::{OcrLanguage, OcrLineBox};
 use crate::print;
 use crate::scanner;
 use crate::settings::{self, AppSettings, ToolbarWakeMode, TransitionMode};
@@ -66,6 +68,18 @@ pub struct ViewRsApp {
     viewport: Viewport,
     theme: ThemeMode,
     show_info: bool,
+    show_ocr_panel: bool,
+    ocr_loading: bool,
+    ocr_generation: u64,
+    ocr_lines: Vec<OcrLineBox>,
+    ocr_sel_anchor: Option<(usize, usize)>,
+    ocr_sel_focus: Option<(usize, usize)>,
+    ocr_selecting: bool,
+    ocr_single_line_copy: bool,
+    ocr_languages: Vec<OcrLanguage>,
+    ocr_selected_lang: Option<String>,
+    ocr_source_path: Option<PathBuf>,
+    ocr_source_turns: u8,
     show_checkerboard: bool,
     show_filmstrip: bool,
     slideshow_active: bool,
@@ -211,6 +225,18 @@ impl ViewRsApp {
             viewport: Viewport::new(),
             theme,
             show_info: false,
+            show_ocr_panel: false,
+            ocr_loading: false,
+            ocr_generation: 0,
+            ocr_lines: Vec::new(),
+            ocr_sel_anchor: None,
+            ocr_sel_focus: None,
+            ocr_selecting: false,
+            ocr_single_line_copy: false,
+            ocr_languages: Vec::new(),
+            ocr_selected_lang: None,
+            ocr_source_path: None,
+            ocr_source_turns: 0,
             show_checkerboard: settings.show_checkerboard,
             show_filmstrip: settings.show_filmstrip,
             slideshow_active: false,
@@ -684,6 +710,7 @@ impl ViewRsApp {
             self.pending_frameless_resize = true;
         }
         self.trigger_directional_preload();
+        self.on_image_changed_for_ocr(cx);
         let flush_gen = self.load_generation;
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -709,6 +736,7 @@ impl ViewRsApp {
         self.load_error = Some(err.to_string());
         self.anim_generation = self.anim_generation.wrapping_add(1);
         self.anim_frame_idx = 0;
+        self.on_image_changed_for_ocr(cx);
         self.show_toast(err.to_string(), true, cx);
     }
 
@@ -1193,6 +1221,7 @@ impl ViewRsApp {
         let old = self.current_image.replace(rotated);
         self.drop_current_texture_if_replaced(old, self.current_image.as_ref(), cx);
         self.flush_evicted_textures(cx);
+        self.on_image_changed_for_ocr(cx);
         if restart_anim {
             self.start_animation_loop(cx);
         }

@@ -88,7 +88,7 @@
 | --- | --- | --- |
 | **Common raster formats** (JPG/PNG/WebP/GIF/BMP/TIFF/ICO/QOI/PNM/TGA) | ✅ Built-in | ✅ |
 | **SVG / SVGZ & JPEG XL (`.jxl`)** | ✅ Built-in (`resvg` / `jxl-oxide`) | ⚠️ Partial / extension required |
-| **AVIF** | ⚠️ Optional (`--features avif`) | ⚠️ Extension required |
+| **AVIF (royalty-free)** | ✅ OS-native zero-dep (Win AV1 Extension / macOS 13+) | ⚠️ Extension required |
 | **HEIC / HEIF / LIVP / RAW / Video playback & editing** | ❌ Not yet | ✅ (some require extensions) |
 | **Ultra-long vertical / web screenshots (up to `262,144px`)** | ✅ Compressed strip tiling + instant off-screen GPU eviction | ⚠️ Basic scaling |
 | **Gigapixel / huge uncompressed TIFF (e.g., 1.9 GB scrolls)** | ✅ Streaming row-skip + JPEG DCT scaled decode, OOM-safe | ⚠️ Sluggish or fails to open |
@@ -157,7 +157,7 @@
 | TGA | `.tga` | Default | — |
 | SVG | `.svg`, `.svgz` | Default (`resvg`) | — |
 | JPEG XL | `.jxl` | Default (`jxl-oxide`) | — |
-| AVIF | `.avif` | `--features avif` (`image/avif`) | — |
+| AVIF | `.avif` | OS-native (Windows WIC / macOS 13+ ImageIO) | ✅ (OS-handled) |
 
 ## Download & Quick Start
 
@@ -238,7 +238,7 @@ git clone https://github.com/pandaJS404/ViewRS.git
 cd ViewRS
 
 cargo run --release
-cargo build --release --features avif # SVG & JXL are enabled by default
+cargo run --release # SVG & JXL built-in; AVIF uses OS-native decoding
 
 # Checks
 cargo fmt --check

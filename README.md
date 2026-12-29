@@ -94,7 +94,7 @@
 | --- | --- | --- |
 | **基础光栅格式**（JPG/PNG/WebP/GIF/BMP/TIFF/ICO/QOI/PNM/TGA） | ✅ 原生内置 | ✅ |
 | **SVG / SVGZ 与 JPEG XL（`.jxl`）** | ✅ 默认内置（`resvg` / `jxl-oxide`） | ⚠️ 部分需扩展或不支持 |
-| **AVIF** | ⚠️ 可选编译（`--features avif`） | ⚠️ 需系统扩展 |
+| **AVIF（免版税标准）** | ✅ 系统原生零依赖（Win 免费 AV1 扩展 / macOS 13+） | ⚠️ 需系统扩展 |
 | **HEIC / HEIF / LIVP / RAW / 视频播放与剪辑** | ❌ 暂未支持 | ✅（部分需扩展） |
 | **超长条漫 / 网页长截图（最高 `262,144px`）** | ✅ 压缩分段切片 + 离屏显存回收（原宽 1:1 锐利） | ⚠️ 仅基础缩放 |
 | **亿级像素 / 超大未压缩 TIFF（如 1.9 GB 古籍长卷）** | ✅ 流式跳行下采样 + JPEG DCT 缩解，防 OOM | ⚠️ 易卡顿或打开失败 |
@@ -172,7 +172,7 @@
 | TGA | `.tga` | 默认内置 | — |
 | SVG | `.svg`, `.svgz` | 默认内置（基于 `resvg`） | — |
 | JPEG XL | `.jxl` | 默认内置（基于 `jxl-oxide`） | — |
-| AVIF | `.avif` | `--features avif`（基于 `image/avif`） | — |
+| AVIF | `.avif` | 系统原生零依赖（Windows WIC / macOS 13+ ImageIO） | ✅（系统自动） |
 
 ## 下载与快速上手
 
@@ -289,8 +289,8 @@ cargo run --release
 # 启动时直接打开文件夹或图片
 cargo run --release -- "C:\Pictures\album"
 
-# 可选：启用 AVIF 解码（SVG 与 JPEG XL 已默认内置）
-cargo build --release --features avif
+# 完整构建（SVG / JPEG XL 已内置，AVIF 默认走系统原生解码）
+cargo build --release
 ```
 
 ### 本地开发检查
@@ -382,9 +382,11 @@ cargo build --release
 </details>
 
 <details>
-<summary><b>为什么打不开 <code>.avif</code>？</b></summary>
+<summary><b>为什么 Windows 上打不开 <code>.avif</code> 或透明 AVIF 显示黑底？</b></summary>
 
-`SVG` 与 `JPEG XL` 已默认内置；为避免在部分平台上引入额外依赖链，`AVIF` 作为可选 Cargo feature 提供。从源码构建时加上 `--features avif` 即可启用。
+ViewRS 在 Windows 上通过系统原生 WIC 调用微软商店免费的 **AV1 Video Extension** 解码 `.avif`（零额外体积与依赖）。
+- 若提示未检测到系统 AVIF 解码器，请在 Microsoft Store 免费安装 **AV1 Video Extension**（Windows 11 大多已预装）。
+- 当前微软系统扩展暂不解析 AVIF 的辅助 Alpha 透明通道，因此带透明通道的 AVIF 在 Windows 上会显示黑底（不透明 AVIF 与放大锐化均正常）。
 </details>
 
 ## 相关文档与参与贡献

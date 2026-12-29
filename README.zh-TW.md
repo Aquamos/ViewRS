@@ -85,7 +85,7 @@
 | --- | --- | --- |
 | **常見點陣格式**（JPG/PNG/WebP/GIF/BMP/TIFF/ICO/QOI/PNM/TGA） | ✅ 原生內建 | ✅ |
 | **SVG / SVGZ 與 JPEG XL（副檔名 `.jxl`）** | ✅ 預設內建 | ⚠️ 需擴充或不支援 |
-| **AVIF** | ⚠️ 可選編譯（`--features avif`） | ⚠️ 需系統擴充 |
+| **AVIF（免版稅標準）** | ✅ 系統原生零相依（Win 免費 AV1 擴充 / macOS 13+） | ⚠️ 需系統擴充 |
 | **HEIC / HEIF / LIVP / RAW / 影片播放** | ❌ 暫未支援 | ✅（部分需擴充） |
 | **超長條漫 / 網頁長截圖（最高 `262,144px`）** | ✅ 壓縮分段切片 + 離屏顯存即時回收 | ⚠️ 僅基礎縮放 |
 | **億級像素 / 超大未壓縮 TIFF（如 1.9 GB 長卷）** | ✅ 串流跳列下採樣 + JPEG DCT 縮解，防 OOM | ⚠️ 易卡頓或開啟失敗 |
@@ -150,7 +150,7 @@ git clone https://github.com/pandaJS404/ViewRS.git
 cd ViewRS
 rustup update stable
 cargo run --release
-cargo build --release --features avif
+cargo run --release # SVG / JXL 內建，AVIF 預設走系統原生解碼
 ```
 
 完整系統相依套件說明請參考 [README.md](README.md) 或 [README.en.md](README.en.md)。

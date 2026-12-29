@@ -85,6 +85,9 @@ pub fn format_label_for(ext: &str) -> &'static str {
         "svg" | "svgz" => "SVG",
         "jxl" => "JPEG XL",
         "avif" => "AVIF",
+        "heic" | "heif" | "hif" => "HEIF",
+        "dng" | "cr2" | "cr3" | "crw" | "nef" | "nrw" | "arw" | "srf" | "sr2" | "raf" | "orf"
+        | "rw2" | "pef" | "srw" | "erf" | "kdc" | "mrw" | "3fr" | "rwl" => "RAW",
         _ => "图像",
     }
 }
@@ -111,6 +114,8 @@ pub fn mime_for_ext(ext: &str) -> &'static str {
         "svgz" => "image/svg+xml-compressed",
         "jxl" => "image/jxl",
         "avif" => "image/avif",
+        "heic" => "image/heic",
+        "heif" | "hif" => "image/heif",
         _ => "application/octet-stream",
     }
 }
@@ -950,14 +955,14 @@ mod tests {
         input.insert("png".to_owned());
         input.insert("exe".to_owned());
         input.insert("mp4".to_owned());
-        input.insert("heic".to_owned());
+        input.insert("docx".to_owned());
 
         let filtered = filter_supported(&input);
         assert!(filtered.contains("jpg"));
         assert!(filtered.contains("png"));
         assert!(!filtered.contains("exe"));
         assert!(!filtered.contains("mp4"));
-        assert!(!filtered.contains("heic"));
+        assert!(!filtered.contains("docx"));
     }
 
     #[test]

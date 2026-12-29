@@ -1,0 +1,58 @@
+name: Build Windows WIC Fork
+
+on:
+  push:
+    branches: [feat/windows-wic-heic-raw]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (WIC HEIC/HEIF/RAW)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-wic-fork
+
+      - name: Safety guard
+        shell: bash
+        run: |
+          if grep -rnE 'unsafe\s*\{|catch_unwind|LiteralPath' src/; then
+            echo "Found forbidden pattern in src/"
+            exit 1
+          fi
+
+      - name: Unit tests
+        run: cargo test --lib --bins
+
+      - name: Release build
+        run: cargo build --release
+
+      - name: Package binary + SHA-256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item target/release/viewrs.exe dist/viewrs.exe
+          $hash = (Get-FileHash dist/viewrs.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  viewrs.exe" | Set-Content -Path dist/viewrs.exe.sha256 -Encoding ASCII
+          Write-Host "viewrs.exe SHA-256: $hash"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: viewrs-windows-x64-wic
+          path: |
+            dist/viewrs.exe
+            dist/viewrs.exe.sha256
+          retention-days: 30

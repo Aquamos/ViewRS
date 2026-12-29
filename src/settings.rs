@@ -506,7 +506,7 @@ impl Default for AppSettings {
             toolbar_position: ToolbarPosition::Top,
             startup_window_mode: StartupWindowMode::Remember,
             saved_window_bounds: None,
-            auto_check_updates: true,
+            auto_check_updates: false,
             language: LanguagePref::Auto,
         }
     }

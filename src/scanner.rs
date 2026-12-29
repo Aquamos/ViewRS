@@ -17,6 +17,17 @@ const BASE_EXTENSIONS: &[&str] = &[
     "pbm", "tga",
 ];
 
+/// Windows WIC HEIF/HEIC extensions (decoded via OS-native Microsoft HEIF/HEVC Image Extensions).
+#[cfg(target_os = "windows")]
+pub const WINDOWS_WIC_HEIF_EXTENSIONS: &[&str] = &["heic", "heif", "hif"];
+
+/// Windows WIC camera RAW extensions (decoded via OS-native Microsoft Raw Image Extension).
+#[cfg(target_os = "windows")]
+pub const WINDOWS_WIC_RAW_EXTENSIONS: &[&str] = &[
+    "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef",
+    "srw", "erf", "kdc", "mrw", "3fr", "rwl",
+];
+
 /// 判断扩展名字符串（不含前导点）是否为受支持的图片格式（零堆分配）。
 #[inline]
 fn is_supported_ext_str(ext: &str) -> bool {
@@ -33,6 +44,14 @@ fn is_supported_ext_str(ext: &str) -> bool {
     }
     #[cfg(any(feature = "avif", target_os = "windows", target_os = "macos"))]
     if ext.eq_ignore_ascii_case("avif") {
+        return true;
+    }
+    #[cfg(target_os = "windows")]
+    if WINDOWS_WIC_HEIF_EXTENSIONS
+        .iter()
+        .chain(WINDOWS_WIC_RAW_EXTENSIONS.iter())
+        .any(|&e| ext.eq_ignore_ascii_case(e))
+    {
         return true;
     }
     false
@@ -80,6 +99,11 @@ pub fn supported_extensions() -> Vec<&'static str> {
     #[cfg(any(feature = "avif", target_os = "windows", target_os = "macos"))]
     {
         exts.push("avif");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        exts.extend_from_slice(WINDOWS_WIC_HEIF_EXTENSIONS);
+        exts.extend_from_slice(WINDOWS_WIC_RAW_EXTENSIONS);
     }
     exts
 }

@@ -470,6 +470,15 @@ fn decode_file_with_limit(
             }
         },
         "avif" => decode_avif(path, proxy_max_edge),
+        #[cfg(target_os = "windows")]
+        other
+            if crate::scanner::WINDOWS_WIC_HEIF_EXTENSIONS
+                .iter()
+                .chain(crate::scanner::WINDOWS_WIC_RAW_EXTENSIONS.iter())
+                .any(|&e| e == other) =>
+        {
+            decode_windows_wic_extra(path, other, proxy_max_edge)
+        }
         _ => decode_raster(path, &ext, proxy_max_edge),
     }
 }
@@ -1620,8 +1629,49 @@ fn decode_avif(path: &Path, proxy_max_edge: Option<u32>) -> Result<DecodedImage,
 
 /// Windows 端通过 WinRT `BitmapDecoder`（底层 WIC + 微软商店免费 `AV1 Video Extension`）零 `unsafe` 解码 AVIF。
 #[cfg(target_os = "windows")]
+fn decode_windows_wic_extra(
+    path: &Path,
+    ext: &str,
+    proxy_max_edge: Option<u32>,
+) -> Result<DecodedImage, DecodeError> {
+    let is_heif = crate::scanner::WINDOWS_WIC_HEIF_EXTENSIONS.contains(&ext);
+    let label = if is_heif {
+        ext.to_ascii_uppercase()
+    } else {
+        format!("RAW ({})", ext.to_ascii_uppercase())
+    };
+    let store_hint = if is_heif {
+        "HEIF Image Extension"
+    } else {
+        "Raw Image Extension"
+    };
+    match decode_via_windows_wic(path, &label, store_hint, proxy_max_edge) {
+        Ok(img) => Ok(img),
+        Err(wic_err) => {
+            if let Ok(img) = decode_raster(path, ext, proxy_max_edge) {
+                return Ok(img);
+            }
+            Err(DecodeError::OptionalDecoder {
+                format: if is_heif { "HEIF" } else { "RAW" },
+                message: wic_err,
+            })
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn decode_avif_windows_wic(
     path: &Path,
+    proxy_max_edge: Option<u32>,
+) -> Result<DecodedImage, String> {
+    decode_via_windows_wic(path, "AVIF", "AV1 Video Extension", proxy_max_edge)
+}
+
+#[cfg(target_os = "windows")]
+fn decode_via_windows_wic(
+    path: &Path,
+    format_label: &str,
+    store_hint: &str,
     proxy_max_edge: Option<u32>,
 ) -> Result<DecodedImage, String> {
     use windows::Graphics::Imaging::{
@@ -1630,9 +1680,9 @@ fn decode_avif_windows_wic(
     };
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 
-    let raw_bytes = fs::read(path).map_err(|e| format!("读取 AVIF 文件失败：{e}"))?;
+    let raw_bytes = fs::read(path).map_err(|e| format!("读取 {format_label} 文件失败：{e}"))?;
     if raw_bytes.is_empty() {
-        return Err("AVIF 文件为空".to_owned());
+        return Err(format!("{format_label} 文件为空"));
     }
 
     let stream = InMemoryRandomAccessStream::new().map_err(|e| format!("初始化内存流失败：{e}"))?;
@@ -1640,42 +1690,40 @@ fn decode_avif_windows_wic(
         DataWriter::CreateDataWriter(&stream).map_err(|e| format!("创建数据写入器失败：{e}"))?;
     writer
         .WriteBytes(&raw_bytes)
-        .map_err(|e| format!("写入 AVIF 数据失败：{e}"))?;
+        .map_err(|e| format!("写入 {format_label} 数据失败：{e}"))?;
     let _ = writer
         .StoreAsync()
-        .map_err(|e| format!("提交 AVIF 数据失败：{e}"))?
+        .map_err(|e| format!("提交 {format_label} 数据失败：{e}"))?
         .join()
-        .map_err(|e| format!("写入 AVIF 流失败：{e}"))?;
+        .map_err(|e| format!("写入 {format_label} 流失败：{e}"))?;
     let _ = writer
         .FlushAsync()
-        .map_err(|e| format!("刷新 AVIF 流失败：{e}"))?
+        .map_err(|e| format!("刷新 {format_label} 流失败：{e}"))?
         .join()
-        .map_err(|e| format!("刷新 AVIF 流失败：{e}"))?;
+        .map_err(|e| format!("刷新 {format_label} 流失败：{e}"))?;
     let _ = writer.DetachStream();
     stream
         .Seek(0)
-        .map_err(|e| format!("重置 AVIF 流位置失败：{e}"))?;
+        .map_err(|e| format!("重置 {format_label} 流位置失败：{e}"))?;
 
     let decoder = BitmapDecoder::CreateAsync(&stream)
         .map_err(|_| {
-            "无法调用系统 AVIF 解码器，请在 Microsoft Store 免费安装「AV1 Video Extension」后重试"
-                .to_owned()
+            format!("无法调用系统 {format_label} 解码器，请在 Microsoft Store 免费安装「{store_hint}」后重试")
         })?
         .join()
         .map_err(|_| {
-            "未检测到可用的系统 AVIF 解码器，请在 Microsoft Store 免费安装「AV1 Video Extension」后重试"
-                .to_owned()
+            format!("未检测到可用的系统 {format_label} 解码器，请在 Microsoft Store 免费安装「{store_hint}」后重试")
         })?;
 
     let orig_width = decoder
         .OrientedPixelWidth()
         .or_else(|_| decoder.PixelWidth())
-        .map_err(|e| format!("读取 AVIF 宽度失败：{e}"))?
+        .map_err(|e| format!("读取 {format_label} 宽度失败：{e}"))?
         .max(1);
     let orig_height = decoder
         .OrientedPixelHeight()
         .or_else(|_| decoder.PixelHeight())
-        .map_err(|e| format!("读取 AVIF 高度失败：{e}"))?
+        .map_err(|e| format!("读取 {format_label} 高度失败：{e}"))?
         .max(1);
 
     let (dst_w, dst_h, is_proxy) = match proxy_max_edge {
@@ -1705,22 +1753,22 @@ fn decode_avif_windows_wic(
             ExifOrientationMode::RespectExifOrientation,
             ColorManagementMode::ColorManageToSRgb,
         )
-        .map_err(|e| format!("启动 AVIF 像素解码失败：{e}"))?
+        .map_err(|e| format!("启动 {format_label} 像素解码失败：{e}"))?
         .join()
-        .map_err(|e| format!("AVIF 像素解码失败：{e}"))?;
+        .map_err(|e| format!("{format_label} 像素解码失败：{e}"))?;
 
     let bytes = pixel_data
         .DetachPixelData()
-        .map_err(|e| format!("提取 AVIF 像素数据失败：{e}"))?;
+        .map_err(|e| format!("提取 {format_label} 像素数据失败：{e}"))?;
     let expected = (dst_w as usize)
         .saturating_mul(dst_h as usize)
         .saturating_mul(4);
     let bgra = bytes.to_vec();
     if bgra.len() < expected {
-        return Err("AVIF 解码输出像素缓冲长度不足".to_owned());
+        return Err(format!("{format_label} 解码输出像素缓冲长度不足"));
     }
     let img = RgbaImage::from_raw(dst_w, dst_h, bgra)
-        .ok_or_else(|| "AVIF 像素缓冲尺寸不匹配".to_owned())?;
+        .ok_or_else(|| format!("{format_label} 像素缓冲尺寸不匹配"))?;
     let render_image = Arc::new(RenderImage::new(smallvec![Frame::new(img)]));
 
     Ok(DecodedImage {
@@ -1730,7 +1778,7 @@ fn decode_avif_windows_wic(
         orig_width,
         orig_height,
         is_proxy,
-        format_label: "AVIF".to_owned(),
+        format_label: format_label.to_owned(),
         animation: None,
         strips: None,
     })

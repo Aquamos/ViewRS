@@ -33,7 +33,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/promo/hero.png" alt="ViewRS" width="100%" />
+  <img src="docs/promo/hero.webp" alt="ViewRS" width="100%" />
 </p>
 
 ---

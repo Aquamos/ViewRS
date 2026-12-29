@@ -227,17 +227,17 @@ impl ViewRsApp {
         };
         let play_tip = if self.slideshow_active {
             locale.pick(
-                "暂停播放（F5）",
-                "暫停播放（F5）",
-                "Pause Slideshow (F5)",
-                "スライドショー一時停止 (F5)",
+                "暂停播放（F6）",
+                "暫停播放（F6）",
+                "Pause Slideshow (F6)",
+                "スライドショー一時停止 (F6)",
             )
         } else {
             locale.pick(
-                "幻灯片（F5）",
-                "投影片（F5）",
-                "Slideshow (F5)",
-                "スライドショー (F5)",
+                "幻灯片（F6）",
+                "投影片（F6）",
+                "Slideshow (F6)",
+                "スライドショー (F6)",
             )
         };
         let full_icon = if is_fullscreen {
@@ -1023,10 +1023,10 @@ impl ViewRsApp {
                     "slideshow-exit-btn",
                     "icons/x.svg",
                     locale.pick(
-                        "退出幻灯片（Esc / F5）",
-                        "退出投影片（Esc / F5）",
-                        "Exit Slideshow (Esc / F5)",
-                        "スライドショー終了 (Esc / F5)",
+                        "退出幻灯片（Esc / F6）",
+                        "退出投影片（Esc / F6）",
+                        "Exit Slideshow (Esc / F6)",
+                        "スライドショー終了 (Esc / F6)",
                     ),
                     false,
                 )

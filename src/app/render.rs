@@ -16,9 +16,10 @@ use super::widgets::build_tooltip;
 use crate::actions::{
     ActualSize, ConfirmDialog, CopyImage, Escape, FirstImage, FitWindow, LastImage, NextImage,
     OpenAssociations, OpenEditor, OpenExport, OpenExternalEditor, OpenFile, OpenFolder, PrevImage,
-    PrintImage, RenameFile, RotateCcw, RotateCw, RunOcr, SelectAllText, ToggleAlwaysOnTop,
-    ToggleAnimation, ToggleCheckerboard, ToggleFilmstrip, ToggleFitOrActual, ToggleFramelessFit,
-    ToggleFullscreen, ToggleInfo, ToggleSlideshow, ToggleTheme, TrashImage, ZoomIn, ZoomOut,
+    PrintImage, ReloadImage, RenameFile, RotateCcw, RotateCw, RunOcr, SelectAllText,
+    ToggleAlwaysOnTop, ToggleAnimation, ToggleCheckerboard, ToggleFilmstrip, ToggleFitOrActual,
+    ToggleFramelessFit, ToggleFullscreen, ToggleInfo, ToggleSlideshow, ToggleTheme, TrashImage,
+    ZoomIn, ZoomOut,
 };
 use crate::cache::THUMBNAIL_MAX_EDGE;
 use crate::decoder::Rotation;
@@ -259,6 +260,12 @@ impl Render for ViewRsApp {
             }
         }
 
+        let is_active = window.is_window_active();
+        if is_active && !self.last_window_active {
+            self.check_current_file_modified(window, cx);
+        }
+        self.last_window_active = is_active;
+
         let new_size = self.stage_size(window);
         if scale_changed
             || (new_size.0 - self.viewport_size.0).abs() > 0.5
@@ -385,6 +392,11 @@ impl Render for ViewRsApp {
                 }
                 w.toggle_fullscreen();
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ReloadImage, w, cx| {
+                if !this.has_modal_dialog() {
+                    this.reload_current_image(w, cx, true);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleSlideshow, w, cx| {
                 if !this.has_modal_dialog() {

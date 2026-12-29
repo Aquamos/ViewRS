@@ -357,47 +357,6 @@ pub(super) fn window_control_button(
     btn
 }
 
-/// 为不同图片扩展名返回一致的图标路径与低饱和色卡，用于设置面板默认应用 Cell 行。
-pub(super) fn assoc_icon_style(
-    ext: &str,
-    theme: ThemeMode,
-    palette: ThemePalette,
-) -> (&'static str, u32, u32) {
-    let dark = theme == ThemeMode::Dark;
-    match ext {
-        "jpg" | "jpeg" => (
-            "icons/file-image.svg",
-            if dark { 0x213148 } else { 0xe8f0fe },
-            if dark { 0x8ab4f8 } else { 0x1a73e8 },
-        ),
-        "png" => (
-            "icons/grid-2x2.svg",
-            if dark { 0x1b3329 } else { 0xe6f4ea },
-            if dark { 0x81c995 } else { 0x188038 },
-        ),
-        "webp" | "gif" => (
-            "icons/play.svg",
-            if dark { 0x2c2440 } else { 0xf3e8fd },
-            if dark { 0xc58af9 } else { 0x8430ce },
-        ),
-        "svg" | "svgz" => (
-            "icons/crop.svg",
-            if dark { 0x382c1a } else { 0xfef7e0 },
-            if dark { 0xfdd663 } else { 0xb06000 },
-        ),
-        "jxl" | "avif" => (
-            "icons/images.svg",
-            if dark { 0x1a3338 } else { 0xe4f7fb },
-            if dark { 0x78d9ec } else { 0x007b83 },
-        ),
-        _ => (
-            "icons/file-image.svg",
-            palette.canvas_bg,
-            palette.text_muted,
-        ),
-    }
-}
-
 pub(super) fn settings_switch_pill(
     id: &'static str,
     on: bool,

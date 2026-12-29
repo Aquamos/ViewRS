@@ -678,6 +678,111 @@ fn inspect_macos() -> Vec<ExtensionStatus> {
         .collect()
 }
 
+/// Windows 资源管理器缩略图格式分组定义。
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy)]
+pub struct ThumbFormatGroup {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub exts: &'static [&'static str],
+}
+
+/// 扩展与专业格式（系统默认无缩略图或大图易失败，推荐开启）。
+#[cfg(any(target_os = "windows", test))]
+pub const THUMB_EXTENDED_GROUPS: &[ThumbFormatGroup] = &[
+    ThumbFormatGroup {
+        id: "jxl",
+        label: "JXL",
+        exts: &["jxl"],
+    },
+    ThumbFormatGroup {
+        id: "svg",
+        label: "SVG",
+        exts: &["svg"],
+    },
+    ThumbFormatGroup {
+        id: "svgz",
+        label: "SVGZ",
+        exts: &["svgz"],
+    },
+    ThumbFormatGroup {
+        id: "tiff",
+        label: "TIFF",
+        exts: &["tif", "tiff"],
+    },
+    ThumbFormatGroup {
+        id: "ico",
+        label: "ICO",
+        exts: &["ico"],
+    },
+    ThumbFormatGroup {
+        id: "tga",
+        label: "TGA",
+        exts: &["tga"],
+    },
+    ThumbFormatGroup {
+        id: "pnm",
+        label: "PNM",
+        exts: &["pnm", "ppm", "pgm", "pbm"],
+    },
+    ThumbFormatGroup {
+        id: "qoi",
+        label: "QOI",
+        exts: &["qoi"],
+    },
+];
+
+/// 系统常见格式（可选使用 ViewRS 接管系统原生缩略图）。
+#[cfg(any(target_os = "windows", test))]
+pub const THUMB_COMMON_GROUPS: &[ThumbFormatGroup] = &[
+    ThumbFormatGroup {
+        id: "jpg",
+        label: "JPG",
+        exts: &["jpg", "jpeg"],
+    },
+    ThumbFormatGroup {
+        id: "png",
+        label: "PNG",
+        exts: &["png"],
+    },
+    ThumbFormatGroup {
+        id: "webp",
+        label: "WebP",
+        exts: &["webp"],
+    },
+    ThumbFormatGroup {
+        id: "gif",
+        label: "GIF",
+        exts: &["gif"],
+    },
+    ThumbFormatGroup {
+        id: "bmp",
+        label: "BMP",
+        exts: &["bmp"],
+    },
+];
+
+/// 返回缩略图扩展支持的全部扩展名集合。
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub fn all_thumbnail_extensions() -> BTreeSet<String> {
+    THUMB_EXTENDED_GROUPS
+        .iter()
+        .chain(THUMB_COMMON_GROUPS.iter())
+        .flat_map(|g| g.exts.iter().map(|ext| (*ext).to_owned()))
+        .collect()
+}
+
+/// 返回推荐开启的缩略图扩展名集合（仅扩展与专业格式）。
+#[cfg(any(target_os = "windows", test))]
+#[must_use]
+pub fn recommended_thumbnail_extensions() -> BTreeSet<String> {
+    THUMB_EXTENDED_GROUPS
+        .iter()
+        .flat_map(|g| g.exts.iter().map(|ext| (*ext).to_owned()))
+        .collect()
+}
+
 /// ViewRS Windows 资源管理器缩略图扩展 DLL 文件名与 CLSID。
 #[cfg(target_os = "windows")]
 pub const THUMB_PROVIDER_DLL_NAME: &str = "viewrs_thumb.dll";
@@ -711,47 +816,127 @@ pub fn thumbnail_provider_dll_path() -> Option<PathBuf> {
     None
 }
 
-/// 检查当前用户 `HKCU` 是否已注册 ViewRS 资源管理器缩略图扩展。
+/// 批量查询当前 `HKCU` 下已指向 ViewRS 缩略图扩展的扩展名集合。
 #[cfg(target_os = "windows")]
 #[must_use]
-pub fn is_thumbnail_provider_registered() -> bool {
-    let key = format!(r"HKCU\Software\Classes\CLSID\{THUMB_PROVIDER_CLSID}\InprocServer32");
-    let mut cmd = Command::new("reg");
-    cmd.args(["query", &key]);
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.output()
-        .is_ok_and(|out| out.status.success() && !out.stdout.is_empty())
+pub fn inspect_thumbnail_provider_extensions() -> BTreeSet<String> {
+    let all_csv = all_thumbnail_extensions()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join(",");
+    let script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$clsid = $env:VIEWRS_THUMB_CLSID
+$inproc = "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32"
+if (-not (Test-Path $inproc)) { exit 0 }
+$exts = ($env:VIEWRS_THUMB_ALL -split ',') | Where-Object { $_ -ne '' }
+foreach ($ext in $exts) {
+  $k = "HKCU:\Software\Classes\.$ext\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}"
+  if (Test-Path $k) {
+    $v = (Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).'(default)'
+    if ($v -and $v.Equals($clsid, [System.StringComparison]::OrdinalIgnoreCase)) {
+      Write-Output $ext
+    }
+  }
+}
+"#;
+    let Ok(out) = run_powershell_hidden(
+        script,
+        &[
+            ("VIEWRS_THUMB_CLSID", THUMB_PROVIDER_CLSID.to_owned()),
+            ("VIEWRS_THUMB_ALL", all_csv),
+        ],
+    ) else {
+        return BTreeSet::new();
+    };
+    out.lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
 }
 
-/// 通过 `regsvr32` 免管理员权限启用或停用 ViewRS Windows 资源管理器缩略图扩展。
+/// 按用户勾选的扩展名集合增量注册或注销 ViewRS Windows 资源管理器缩略图扩展（免管理员权限）。
 ///
-/// 启用时不会覆盖其他已注册的第三方缩略图处理器；停用时仅清理归属本 DLL 的键值。
+/// 仅清理归属本 DLL 的键值，不会误删其他第三方缩略图处理器。
 #[cfg(target_os = "windows")]
-pub fn set_thumbnail_provider_enabled(enable: bool) -> Result<(), String> {
-    let dll = thumbnail_provider_dll_path()
-        .ok_or_else(|| format!("未找到同级目录的 {THUMB_PROVIDER_DLL_NAME}"))?;
-    let dll_str = dll
-        .to_str()
-        .ok_or_else(|| "缩略图扩展路径包含无效字符".to_owned())?;
-    let mut cmd = Command::new("regsvr32");
-    if enable {
-        cmd.args(["/s", dll_str]);
+pub fn apply_thumbnail_provider_extensions(selected: &BTreeSet<String>) -> Result<(), String> {
+    let all_exts = all_thumbnail_extensions();
+    let valid_selected: BTreeSet<String> = selected
+        .iter()
+        .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|s| all_exts.contains(s))
+        .collect();
+
+    let dll_str = if !valid_selected.is_empty() {
+        let dll = thumbnail_provider_dll_path()
+            .ok_or_else(|| format!("未找到同级目录的 {THUMB_PROVIDER_DLL_NAME}"))?;
+        dll.to_str()
+            .ok_or_else(|| "缩略图扩展路径包含无效字符".to_owned())?
+            .to_owned()
     } else {
-        cmd.args(["/s", "/u", dll_str]);
+        String::new()
+    };
+
+    let all_csv = all_exts.into_iter().collect::<Vec<_>>().join(",");
+    let sel_csv = valid_selected.into_iter().collect::<Vec<_>>().join(",");
+
+    let script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$clsid = $env:VIEWRS_THUMB_CLSID
+$dll = $env:VIEWRS_THUMB_DLL
+$allExts = ($env:VIEWRS_THUMB_ALL -split ',') | Where-Object { $_ -ne '' }
+$selSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($s in ($env:VIEWRS_THUMB_SELECTED -split ',')) {
+  if ($s -ne '') { [void]$selSet.Add($s) }
+}
+
+$clsidKey = "HKCU:\Software\Classes\CLSID\$clsid"
+$inprocKey = Join-Path $clsidKey 'InprocServer32'
+if ($selSet.Count -gt 0) {
+  New-Item -Path $inprocKey -Force | Out-Null
+  Set-ItemProperty -Path $clsidKey -Name '(default)' -Value 'ViewRS Thumbnail Provider'
+  Set-ItemProperty -Path $inprocKey -Name '(default)' -Value $dll
+  Set-ItemProperty -Path $inprocKey -Name 'ThreadingModel' -Value 'Apartment'
+}
+
+foreach ($ext in $allExts) {
+  $extKey = "HKCU:\Software\Classes\.$ext\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}"
+  if ($selSet.Contains($ext)) {
+    New-Item -Path $extKey -Force | Out-Null
+    Set-ItemProperty -Path $extKey -Name '(default)' -Value $clsid
+  } else {
+    if (Test-Path $extKey) {
+      $cur = (Get-ItemProperty -Path $extKey -ErrorAction SilentlyContinue).'(default)'
+      if ($cur -and $cur.Equals($clsid, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Remove-Item -Path $extKey -Recurse -Force -ErrorAction SilentlyContinue
+      }
     }
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let status = cmd
-        .status()
-        .map_err(|err| format!("调用 regsvr32 失败：{err}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("regsvr32 返回异常状态：{status}"))
-    }
+  }
+}
+
+if ($selSet.Count -eq 0 -and (Test-Path $clsidKey)) {
+  Remove-Item -Path $clsidKey -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+try {
+  Add-Type -Namespace ViewRsThumbNotify -Name NativeNotify -MemberDefinition '[System.Runtime.InteropServices.DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, uint uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);' -ErrorAction SilentlyContinue
+  [ViewRsThumbNotify.NativeNotify]::SHChangeNotify(0x08000000, 0, [System.IntPtr]::Zero, [System.IntPtr]::Zero)
+} catch {}
+"#;
+
+    let _ = run_powershell_hidden(
+        script,
+        &[
+            ("VIEWRS_THUMB_CLSID", THUMB_PROVIDER_CLSID.to_owned()),
+            ("VIEWRS_THUMB_DLL", dll_str),
+            ("VIEWRS_THUMB_ALL", all_csv),
+            ("VIEWRS_THUMB_SELECTED", sel_csv),
+        ],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -781,6 +966,22 @@ mod tests {
         let common = common_extensions();
         assert!(!common.is_empty());
         assert!(common.is_subset(&supported));
+    }
+
+    #[test]
+    fn thumbnail_format_groups_cover_extended_and_common_without_overlap() {
+        let extended = recommended_thumbnail_extensions();
+        let all = all_thumbnail_extensions();
+        assert!(extended.contains("jxl"));
+        assert!(extended.contains("svg"));
+        assert!(extended.contains("tiff"));
+        assert!(!extended.contains("jpg"));
+        assert!(all.contains("jpg"));
+        assert!(all.contains("png"));
+        assert!(all.contains("webp"));
+        assert!(all.contains("gif"));
+        assert!(all.contains("bmp"));
+        assert_eq!(all.len(), 18);
     }
 
     #[test]

@@ -50,9 +50,15 @@ mod com {
     /// Windows 官方 `IThumbnailProvider` ShellEx GUID。
     const THUMBNAIL_PROVIDER_SHELL_EX_GUID: &str = "{e357fccd-a995-4576-b01f-234630154e96}";
 
-    /// 仅注册系统默认无缩略图或需接管超大文件的扩展名，不抢原生 `.jpg/.png/.webp/.gif/.bmp`。
+    /// `regsvr32` 安装时默认注册的扩展名（系统默认无缩略图或超大文件易失败）。
     const TARGET_EXTENSIONS: &[&str] = &[
         ".tga", ".pnm", ".ppm", ".pgm", ".pbm", ".qoi", ".jxl", ".svgz", ".tif", ".tiff", ".ico",
+    ];
+
+    /// 卸载时统一清理的全部支持扩展名（包含用户在设置页手动开启的常见格式与 `.svg`）。
+    const ALL_SUPPORTED_EXTENSIONS: &[&str] = &[
+        ".tga", ".pnm", ".ppm", ".pgm", ".pbm", ".qoi", ".jxl", ".svg", ".svgz", ".tif", ".tiff",
+        ".ico", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp",
     ];
 
     static DLL_MODULE: AtomicUsize = AtomicUsize::new(0);
@@ -488,7 +494,7 @@ mod com {
     #[unsafe(no_mangle)]
     #[allow(non_snake_case)]
     pub extern "system" fn DllUnregisterServer() -> HRESULT {
-        for ext in TARGET_EXTENSIONS {
+        for ext in ALL_SUPPORTED_EXTENSIONS {
             let ext_key =
                 format!(r"Software\Classes\{ext}\ShellEx\{THUMBNAIL_PROVIDER_SHELL_EX_GUID}");
             // 仅当当前注册的处理器确实是本 DLL 时才移除，避免误删其他软件接管的扩展。

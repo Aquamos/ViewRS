@@ -132,7 +132,7 @@ impl ViewRsApp {
             0.0_f32
         };
         let est_h = if has_image {
-            436.0_f32 + ocr_extra_h
+            466.0_f32 + ocr_extra_h
         } else {
             118.0_f32
         };
@@ -521,6 +521,17 @@ impl ViewRsApp {
             panel = panel
                 .child(quick_bar)
                 .child(divider())
+                .child(menu_item(
+                    "ctx-reload",
+                    "icons/rotate-cw.svg",
+                    locale.pick("刷新", "重新整理", "Refresh", "再読み込み"),
+                    "F5",
+                    false,
+                    Box::new(cx.listener(|this, _, w, cx| {
+                        this.close_context_menu(cx);
+                        this.reload_current_image(w, cx, true);
+                    })),
+                ))
                 .child(menu_item(
                     "ctx-frameless",
                     "icons/pin.svg",

@@ -1155,7 +1155,7 @@ impl ViewRsApp {
                                                 div()
                                                     .text_xs()
                                                     .text_color(rgb(palette.text_muted))
-                                                    .child("F5"),
+                                                    .child("F6"),
                                             ),
                                     )
                                     .child(slide_chips),

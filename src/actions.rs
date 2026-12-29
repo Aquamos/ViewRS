@@ -37,7 +37,9 @@ actions!(
         RotateCcw,
         /// 切换全屏模式。
         ToggleFullscreen,
-        /// 幻灯片播放 / 暂停（每 3 秒自动切换下一张）。
+        /// 刷新当前图片并重扫目录（F5 / Ctrl/Cmd+R）。
+        ReloadImage,
+        /// 幻灯片播放 / 退出（F6）。
         ToggleSlideshow,
         /// 关闭幻灯片 / 全屏 / 浮层（按优先级退出）。
         Escape,
@@ -130,13 +132,14 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new(sec!("-"), ZoomOut, context),
         // 旋转
         KeyBinding::new("r", RotateCw, context),
-        KeyBinding::new(sec!("r"), RotateCw, context),
         KeyBinding::new("shift-r", RotateCcw, context),
         KeyBinding::new(sec!("shift-r"), RotateCcw, context),
-        // 查看、全屏、幻灯片与退出
+        // 查看、刷新、全屏、幻灯片与退出
         KeyBinding::new("f", ToggleFullscreen, context),
         KeyBinding::new("f11", ToggleFullscreen, context),
-        KeyBinding::new("f5", ToggleSlideshow, context),
+        KeyBinding::new("f5", ReloadImage, context),
+        KeyBinding::new(sec!("r"), ReloadImage, context),
+        KeyBinding::new("f6", ToggleSlideshow, context),
         KeyBinding::new("escape", Escape, context),
         // 文件操作、属性浮层与外观
         KeyBinding::new("delete", TrashImage, context),

@@ -25,7 +25,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use arboard::{Clipboard, ImageData};
 use gpui::{App, Context, FocusHandle, Focusable, Pixels, Point, RenderImage, Window};
@@ -179,8 +179,11 @@ pub struct ViewRsApp {
     assoc_applying: bool,
     assoc_items: Vec<ExtensionStatus>,
     assoc_selected: BTreeSet<String>,
-    assoc_notice: Option<String>,
     assoc_last_refreshed: Option<Instant>,
+    #[cfg(target_os = "windows")]
+    thumb_enabled_exts: BTreeSet<String>,
+    #[cfg(target_os = "windows")]
+    thumb_applying: bool,
     show_trash_confirm: bool,
     show_rename_dialog: bool,
     rename_focus: FocusHandle,
@@ -201,6 +204,8 @@ pub struct ViewRsApp {
     always_on_top: bool,
     wheel_flip_accum: f32,
     context_menu_pos: Option<Point<Pixels>>,
+    current_file_sig: Option<(PathBuf, u64, Option<SystemTime>)>,
+    last_window_active: bool,
 }
 
 impl Focusable for ViewRsApp {
@@ -358,8 +363,11 @@ impl ViewRsApp {
             assoc_applying: false,
             assoc_items: Vec::new(),
             assoc_selected: BTreeSet::new(),
-            assoc_notice: None,
             assoc_last_refreshed: None,
+            #[cfg(target_os = "windows")]
+            thumb_enabled_exts: BTreeSet::new(),
+            #[cfg(target_os = "windows")]
+            thumb_applying: false,
             show_trash_confirm: false,
             show_rename_dialog: false,
             rename_focus,
@@ -380,6 +388,8 @@ impl ViewRsApp {
             always_on_top: false,
             wheel_flip_accum: 0.0,
             context_menu_pos: None,
+            current_file_sig: None,
+            last_window_active: true,
         };
 
         if updater::consume_just_upgraded_version().is_some() {
@@ -747,6 +757,7 @@ impl ViewRsApp {
             self.viewport
                 .reset_fit(img_w, img_h, self.viewport_size.0, self.viewport_size.1);
         }
+        self.current_file_sig = Self::read_file_sig(&path);
         if self.show_filmstrip && !self.thumbs.contains(&path) {
             let thumb = decoder::thumbnail_from_render_image(
                 &decoded.render_image,
@@ -787,6 +798,129 @@ impl ViewRsApp {
                 if app.load_generation == flush_gen && app.cache.has_evicted() {
                     app.flush_evicted_textures(cx);
                 }
+            });
+        })
+        .detach();
+    }
+
+    fn read_file_sig(path: &Path) -> Option<(PathBuf, u64, Option<SystemTime>)> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((path.to_path_buf(), meta.len(), meta.modified().ok()))
+    }
+
+    /// 窗口重新获得焦点时轻量检查当前图是否被外部修改（单次 `stat`，不触碰目录排序热路径）。
+    fn check_current_file_modified(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prev) = self.current_file_sig.as_ref() else {
+            return;
+        };
+        let Some(path) = self.files.get(self.current_index).cloned() else {
+            return;
+        };
+        if prev.0 != path {
+            return;
+        }
+        let Some(curr) = Self::read_file_sig(&path) else {
+            return;
+        };
+        if curr.1 != prev.1 || curr.2 != prev.2 {
+            self.reload_current_image(window, cx, false);
+        }
+    }
+
+    /// 刷新当前图片（`F5` / `Ctrl+R` / 右键「刷新」）：
+    /// - `manual == true`：同时在后台重扫当前目录，完成后显示简短提示。
+    /// - `manual == false`：切回窗口检测到的静默重载，遇到外部工具短暂半写入时自动重试一次。
+    pub(super) fn reload_current_image(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        manual: bool,
+    ) {
+        let Some(path) = self.files.get(self.current_index).cloned() else {
+            return;
+        };
+        let reset_viewport = self.current_image.is_none() || self.load_error.is_some();
+        self.cache.invalidate_path(&path);
+        self.thumbs.invalidate_path(&path);
+        self.flush_evicted_textures(cx);
+        self.current_file_sig = None;
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.full_res_loading_gen = None;
+        let load_gen = self.load_generation;
+
+        if manual {
+            self.scan_generation = self.scan_generation.wrapping_add(1);
+            let scan_gen = self.scan_generation;
+            let sort_field = self.settings.sort_field;
+            let sort_ascending = self.settings.sort_ascending;
+            let scan_target = path.clone();
+            let scan_task = cx.background_executor().spawn(async move {
+                scanner::scan_directory_sorted(&scan_target, sort_field, sort_ascending)
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = scan_task.await;
+                let _ = this.update_in(cx, |app, window, cx| {
+                    if app.scan_generation != scan_gen {
+                        return;
+                    }
+                    if let Ok((files, index)) = result
+                        && !files.is_empty()
+                    {
+                        app.files = files;
+                        app.current_index = index;
+                        app.filmstrip_anim_pos = index as f32;
+                        if app.show_filmstrip {
+                            app.start_thumb_watcher(window, cx);
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+
+        let cache = self.cache.clone();
+        let decode_path = path.clone();
+        let decode_task = cx.background_executor().spawn(async move {
+            let first = cache.get_or_decode(&decode_path);
+            if first.is_ok() || manual {
+                return first;
+            }
+            // 外部工具保存时可能先截断再写入，静默重载失败后等待 200ms 重试一次。
+            std::thread::sleep(Duration::from_millis(200));
+            cache.get_or_decode(&decode_path)
+        });
+
+        let locale = self.locale();
+        cx.spawn(async move |this, cx| {
+            let result = decode_task.await;
+            let _ = this.update(cx, |app, cx| {
+                if app.load_generation != load_gen {
+                    return;
+                }
+                match result {
+                    Ok(decoded) => {
+                        app.apply_loaded_image(path, decoded, reset_viewport, None, cx);
+                        if manual {
+                            app.show_toast(
+                                locale.pick(
+                                    "已刷新",
+                                    "已重新整理",
+                                    "Refreshed",
+                                    "再読み込みしました",
+                                ),
+                                false,
+                                cx,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        if manual {
+                            app.apply_load_error(&err, cx);
+                        }
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();

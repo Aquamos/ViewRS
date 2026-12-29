@@ -1,5 +1,6 @@
 //! 设置中心「默认应用」及「关于与更新」标签页。
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     Context, Div, FontWeight, InteractiveElement, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, Window, div, img, px, rgb, svg,
@@ -7,13 +8,14 @@ use gpui::{
 
 use super::ViewRsApp;
 use super::theme::ThemePalette;
-use super::widgets::{assoc_icon_style, settings_cell_divider, settings_switch_pill};
+use super::widgets::{settings_cell_divider, settings_switch_pill};
 use crate::associations;
 use crate::i18n::Locale;
 use crate::metadata::open_map_url;
 use crate::updater;
 
 impl ViewRsApp {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn render_settings_assoc_tab(
         &self,
         mut content: Stateful<Div>,
@@ -22,7 +24,6 @@ impl ViewRsApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let locale = self.locale();
-        let cell_divider = || settings_cell_divider(palette);
 
         let total = self.assoc_items.len();
         let selected_count = self.assoc_selected.len();
@@ -34,8 +35,8 @@ impl ViewRsApp {
                 div()
                     .id(id)
                     .h(px(24.0))
-                    .px_2()
-                    .rounded_md()
+                    .px_2p5()
+                    .rounded_full()
                     .cursor_pointer()
                     .bg(rgb(palette.surface_bg))
                     .border_1()
@@ -50,199 +51,101 @@ impl ViewRsApp {
                     .child(label)
             };
 
-        let mut assoc_rows = div()
-            .id("assoc-grid-scroll")
-            .max_h(px(268.0))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col();
+        let mut assoc_grid = div()
+            .id("assoc-grid")
+            .w_full()
+            .p_3()
+            .grid()
+            .grid_cols(3)
+            .gap_1p5();
 
         if self.assoc_loading && self.assoc_items.is_empty() {
-            assoc_rows = assoc_rows.child(
-                div()
-                    .w_full()
-                    .py_8()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .text_color(rgb(palette.text_muted))
-                    .child(locale.pick(
-                        "正在读取关联状态…",
-                        "正在讀取關聯狀態…",
-                        "Checking file associations…",
-                        "関連付け状態を読み込み中…",
-                    )),
-            );
+            assoc_grid = div()
+                .id("assoc-grid")
+                .w_full()
+                .py_6()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(palette.text_muted))
+                .child(locale.pick(
+                    "正在读取关联状态…",
+                    "正在讀取關聯狀態…",
+                    "Checking file associations…",
+                    "関連付け状態を読み込み中…",
+                ));
         } else {
             for (idx, item) in self.assoc_items.iter().enumerate() {
-                if idx > 0 {
-                    assoc_rows = assoc_rows.child(cell_divider());
-                }
                 let checked = self.assoc_selected.contains(item.ext);
-                let ext_left = item.ext.to_owned();
-                let ext_switch = item.ext.to_owned();
-                let needs_apply_first = checked && !item.registered && !item.is_default;
-                let needs_os_switch = checked && !item.is_default;
-                let handler_label = if needs_os_switch {
-                    format!(
-                        "{} · {}",
-                        item.current_handler,
-                        locale.pick("去切换 ›", "去切換 ›", "Switch ›", "変更 ›")
-                    )
-                } else {
-                    item.current_handler.clone()
-                };
-                let handler_color = if item.is_default || needs_os_switch {
+                let ext_tile = item.ext.to_owned();
+                let handler_color = if item.is_default {
                     palette.accent
                 } else {
                     palette.text_muted
                 };
-                let handler_bg = if needs_os_switch {
-                    palette.canvas_bg
-                } else {
-                    palette.surface_bg
-                };
-                let handler_border = if needs_os_switch {
-                    palette.accent
-                } else {
-                    palette.border_color
-                };
-                let (icon_path, badge_bg, icon_fg) =
-                    assoc_icon_style(item.ext, self.theme, palette);
-                let toggle_knob = div()
-                    .id(("assoc-switch", idx))
-                    .w(px(36.0))
-                    .h(px(20.0))
-                    .px(px(2.0))
-                    .rounded_full()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .bg(rgb(if checked {
-                        palette.accent
-                    } else {
-                        palette.track_bg
-                    }))
-                    .flex()
-                    .items_center()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.assoc_selected.contains(&ext_switch) {
-                            this.assoc_selected.remove(&ext_switch);
-                        } else {
-                            this.assoc_selected.insert(ext_switch.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .w(px(16.0))
-                            .h(px(16.0))
-                            .rounded_full()
-                            .bg(rgb(if checked {
-                                primary_fg
-                            } else {
-                                palette.text_muted
-                            })),
-                    );
-                let toggle_knob = if checked {
-                    toggle_knob.justify_end()
-                } else {
-                    toggle_knob.justify_start()
-                };
 
-                assoc_rows = assoc_rows.child(
+                assoc_grid = assoc_grid.child(
                     div()
                         .id(("assoc-item", idx))
-                        .h(px(46.0))
-                        .px_4()
+                        .min_w_0()
+                        .h(px(32.0))
+                        .px_2p5()
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .bg(rgb(if checked {
+                            palette.hover_bg
+                        } else {
+                            palette.canvas_bg
+                        }))
+                        .border_1()
+                        .border_color(rgb(if checked {
+                            palette.accent
+                        } else {
+                            palette.border_color
+                        }))
                         .hover(move |s| s.bg(rgb(palette.hover_bg)))
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap_3()
+                        .gap_1p5()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.assoc_selected.contains(&ext_tile) {
+                                this.assoc_selected.remove(&ext_tile);
+                            } else {
+                                this.assoc_selected.insert(ext_tile.clone());
+                            }
+                            cx.notify();
+                        }))
                         .child(
                             div()
-                                .id(("assoc-left", idx))
-                                .flex_1()
-                                .h_full()
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .min_w_0()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.assoc_selected.contains(&ext_left) {
-                                        this.assoc_selected.remove(&ext_left);
-                                    } else {
-                                        this.assoc_selected.insert(ext_left.clone());
-                                    }
-                                    cx.notify();
+                                .text_xs()
+                                .font_weight(if checked {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .text_color(rgb(if checked {
+                                    palette.accent
+                                } else {
+                                    palette.text_primary
                                 }))
-                                .child(
-                                    div()
-                                        .w(px(28.0))
-                                        .h(px(28.0))
-                                        .rounded_lg()
-                                        .flex_shrink_0()
-                                        .bg(rgb(badge_bg))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            svg()
-                                                .path(icon_path)
-                                                .size(px(14.0))
-                                                .text_color(rgb(icon_fg)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(palette.text_primary))
-                                        .child(format!(".{}", item.ext)),
-                                ),
+                                .child(format!(".{}", item.ext)),
                         )
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .flex_shrink_0()
-                                .child(
-                                    div()
-                                        .id(("assoc-handler", idx))
-                                        .h(px(24.0))
-                                        .px_2()
-                                        .rounded_md()
-                                        .cursor_pointer()
-                                        .bg(rgb(handler_bg))
-                                        .border_1()
-                                        .border_color(rgb(handler_border))
-                                        .hover(move |s| s.bg(rgb(palette.hover_bg)))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_xs()
-                                        .text_color(rgb(handler_color))
-                                        .truncate()
-                                        .max_w(px(140.0))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if needs_apply_first {
-                                                this.apply_associations(cx);
-                                            } else {
-                                                this.open_system_default_apps(cx);
-                                            }
-                                        }))
-                                        .child(handler_label),
-                                )
-                                .child(toggle_knob),
+                                .text_xs()
+                                .text_color(rgb(handler_color))
+                                .truncate()
+                                .max_w(px(64.0))
+                                .child(item.current_handler.clone()),
                         ),
                 );
             }
         }
 
-        let mut assoc_card = div()
+        let assoc_card = div()
+            .flex_shrink_0()
             .rounded_xl()
             .bg(rgb(palette.surface_bg))
             .border_1()
@@ -250,34 +153,19 @@ impl ViewRsApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(assoc_rows);
-
-        if let Some(ref notice) = self.assoc_notice {
-            assoc_card = assoc_card
-                .child(div().h(px(1.0)).bg(rgb(palette.border_color)))
-                .child(
-                    div()
-                        .px_4()
-                        .py_2()
-                        .text_xs()
-                        .text_color(rgb(palette.accent))
-                        .child(notice.clone()),
-                );
-        }
-
-        assoc_card = assoc_card
+            .child(assoc_grid)
             .child(div().h(px(1.0)).bg(rgb(palette.border_color)))
             .child(
                 div()
-                    .h(px(48.0))
-                    .px_4()
+                    .h(px(46.0))
+                    .px_3p5()
                     .flex()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
                             .id("assoc-os-settings-btn")
-                            .h(px(30.0))
+                            .h(px(28.0))
                             .px_3()
                             .rounded_lg()
                             .border_1()
@@ -303,7 +191,7 @@ impl ViewRsApp {
                     .child(
                         div()
                             .id("assoc-apply-btn")
-                            .h(px(30.0))
+                            .h(px(28.0))
                             .px_4()
                             .rounded_lg()
                             .bg(rgb(palette.accent))
@@ -328,6 +216,7 @@ impl ViewRsApp {
 
         content = content.child(
             div()
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -407,113 +296,185 @@ impl ViewRsApp {
         #[cfg(target_os = "windows")]
         {
             let has_thumb_dll = associations::thumbnail_provider_dll_path().is_some();
-            let thumb_enabled = has_thumb_dll && associations::is_thumbnail_provider_registered();
             let thumb_title = locale.pick(
                 "Windows 资源管理器缩略图",
                 "Windows 檔案總管縮圖",
                 "Windows Explorer Thumbnails",
                 "Windows エクスプローラーのサムネイル",
             );
-            let thumb_desc = if has_thumb_dll {
-                locale.pick(
-                    "JXL · SVGZ · TGA · PNM · QOI · ICO · 大图 TIFF",
-                    "JXL · SVGZ · TGA · PNM · QOI · ICO · 大圖 TIFF",
-                    "JXL · SVGZ · TGA · PNM · QOI · ICO · Large TIFF",
-                    "JXL · SVGZ · TGA · PNM · QOI · ICO · 大容量 TIFF",
-                )
-            } else {
-                locale.pick(
-                    "未找到 viewrs_thumb.dll",
-                    "找不到 viewrs_thumb.dll",
-                    "viewrs_thumb.dll not found",
-                    "viewrs_thumb.dll が見つかりません",
-                )
-            };
-            let thumb_switch = settings_switch_pill(
-                "assoc-win-thumb-switch",
-                thumb_enabled,
-                palette,
-                primary_fg,
-                |this, _, cx| {
-                    let loc = this.locale();
-                    if associations::thumbnail_provider_dll_path().is_none() {
-                        this.show_toast(
-                            loc.pick(
-                                "未找到 viewrs_thumb.dll",
-                                "找不到 viewrs_thumb.dll",
-                                "viewrs_thumb.dll not found",
-                                "viewrs_thumb.dll が見つかりません",
-                            ),
-                            true,
-                            cx,
-                        );
-                        return;
-                    }
-                    let target = !associations::is_thumbnail_provider_registered();
-                    match associations::set_thumbnail_provider_enabled(target) {
-                        Ok(()) => {
-                            let msg = if target {
-                                loc.pick(
-                                    "已启用资源管理器缩略图",
-                                    "已啟用檔案總管縮圖",
-                                    "Explorer thumbnails enabled",
-                                    "エクスプローラーのサムネイルを有効化しました",
-                                )
+
+            let render_group_chips = |groups: &'static [associations::ThumbFormatGroup]| {
+                let mut wrap = div().flex().flex_wrap().items_center().gap_1p5();
+                for g in groups {
+                    let is_on = g
+                        .exts
+                        .iter()
+                        .all(|ext| self.thumb_enabled_exts.contains(*ext));
+                    let chip_exts = g.exts;
+                    wrap = wrap.child(
+                        div()
+                            .id(g.id)
+                            .h(px(26.0))
+                            .px_2p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(rgb(if is_on {
+                                palette.hover_bg
                             } else {
-                                loc.pick(
-                                    "已停用资源管理器缩略图",
-                                    "已停用檔案總管縮圖",
-                                    "Explorer thumbnails disabled",
-                                    "エクスプローラーのサムネイルを無効化しました",
-                                )
-                            };
-                            this.show_toast(msg, false, cx);
-                        }
-                        Err(err) => {
-                            this.show_toast(err, true, cx);
-                        }
-                    }
-                    cx.notify();
-                },
-                cx,
-            );
-            let thumb_row = div()
-                .id("assoc-win-thumb-toggle")
+                                palette.canvas_bg
+                            }))
+                            .border_1()
+                            .border_color(rgb(if is_on {
+                                palette.accent
+                            } else {
+                                palette.border_color
+                            }))
+                            .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let mut next = this.thumb_enabled_exts.clone();
+                                if is_on {
+                                    for ext in chip_exts {
+                                        next.remove(*ext);
+                                    }
+                                } else {
+                                    for ext in chip_exts {
+                                        next.insert((*ext).to_owned());
+                                    }
+                                }
+                                this.apply_thumbnail_extensions(next, cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(if is_on {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(rgb(if is_on {
+                                        palette.accent
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(g.label),
+                            ),
+                    );
+                }
+                wrap
+            };
+
+            let thumb_card = div()
+                .id("assoc-win-thumb-card")
+                .flex_shrink_0()
                 .w_full()
-                .px_4()
-                .py_3()
                 .rounded_xl()
                 .bg(rgb(palette.surface_bg))
                 .border_1()
                 .border_color(rgb(palette.border_color))
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap_4()
+                .flex_col()
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .px_3p5()
+                        .py_2()
                         .flex()
-                        .flex_col()
-                        .gap_0p5()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(palette.text_primary))
-                                .child(thumb_title),
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(palette.text_primary))
+                                        .child(thumb_title),
+                                )
+                                .when(!has_thumb_dll, |d| {
+                                    d.child(div().text_xs().text_color(rgb(0xe57373)).child(
+                                        locale.pick(
+                                            "未找到 viewrs_thumb.dll",
+                                            "找不到 viewrs_thumb.dll",
+                                            "DLL missing",
+                                            "DLL 未検出",
+                                        ),
+                                    ))
+                                }),
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(rgb(palette.text_muted))
-                                .child(thumb_desc),
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(quick_btn(
+                                    "thumb-rec-btn",
+                                    locale.pick("推荐", "推薦", "Recommended", "推奨"),
+                                    |this, cx| {
+                                        this.apply_thumbnail_extensions(
+                                            associations::recommended_thumbnail_extensions(),
+                                            cx,
+                                        );
+                                    },
+                                ))
+                                .child(quick_btn(
+                                    "thumb-all-btn",
+                                    locale.pick("全选", "全選", "All", "すべて"),
+                                    |this, cx| {
+                                        this.apply_thumbnail_extensions(
+                                            associations::all_thumbnail_extensions(),
+                                            cx,
+                                        );
+                                    },
+                                ))
+                                .child(quick_btn(
+                                    "thumb-off-btn",
+                                    locale.pick("关闭", "關閉", "Off", "オフ"),
+                                    |this, cx| {
+                                        this.apply_thumbnail_extensions(
+                                            std::collections::BTreeSet::new(),
+                                            cx,
+                                        );
+                                    },
+                                )),
                         ),
                 )
-                .child(thumb_switch);
+                .child(div().h(px(1.0)).bg(rgb(palette.border_color)))
+                .child(
+                    div()
+                        .px_3p5()
+                        .py_2p5()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(div().text_xs().text_color(rgb(palette.text_muted)).child(
+                                    locale.pick("扩展格式", "擴充格式", "Extended", "拡張形式"),
+                                ))
+                                .child(render_group_chips(associations::THUMB_EXTENDED_GROUPS)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(div().text_xs().text_color(rgb(palette.text_muted)).child(
+                                    locale.pick("常见格式", "常見格式", "Common", "一般形式"),
+                                ))
+                                .child(render_group_chips(associations::THUMB_COMMON_GROUPS)),
+                        ),
+                );
 
-            content = content.child(thumb_row);
+            content = content.child(thumb_card);
         }
 
         content
@@ -888,6 +849,56 @@ impl ViewRsApp {
                                                 }
                                             }))
                                             .child("GitHub Issues ↗"),
+                                    ),
+                            )
+                            .child(cell_divider())
+                            .child(
+                                div()
+                                    .h(px(48.0))
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(palette.text_primary))
+                                            .child(locale.pick(
+                                                "觉得有帮助？欢迎点颗星支持",
+                                                "覺得有幫助？歡迎點顆星支持",
+                                                "Find ViewRS useful? Give it a star",
+                                                "役に立ったらスターで応援してください",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("settings-star-btn")
+                                            .h(px(28.0))
+                                            .px_3()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .bg(rgb(palette.canvas_bg))
+                                            .border_1()
+                                            .border_color(rgb(palette.accent))
+                                            .hover(move |s| s.bg(rgb(palette.hover_bg)))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(palette.accent))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Err(err) = open_map_url(updater::REPO_PAGE) {
+                                                    this.show_toast(err, true, cx);
+                                                }
+                                            }))
+                                            .child(locale.pick(
+                                                "★ 去点星 ↗",
+                                                "★ 去點星 ↗",
+                                                "★ Star on GitHub ↗",
+                                                "★ スターを付ける ↗",
+                                            )),
                                     ),
                             ),
                     ),

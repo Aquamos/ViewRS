@@ -282,7 +282,6 @@ impl ViewRsApp {
         self.show_export_dialog = false;
         self.show_editor_dialog = false;
         self.show_assoc_dialog = true;
-        self.assoc_notice = None;
         if self.settings_tab == SettingsTab::Associations {
             self.ensure_assoc_cache_loaded(cx);
         }
@@ -440,10 +439,28 @@ impl ViewRsApp {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { associations::inspect_associations() })
+                .spawn(async move {
+                    let assoc = associations::inspect_associations();
+                    #[cfg(target_os = "windows")]
+                    let thumb_exts = associations::inspect_thumbnail_provider_extensions();
+                    #[cfg(target_os = "windows")]
+                    {
+                        (assoc, thumb_exts)
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        assoc
+                    }
+                })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 app.assoc_loading = false;
+                #[cfg(target_os = "windows")]
+                let (result, thumb_exts) = result;
+                #[cfg(target_os = "windows")]
+                {
+                    app.thumb_enabled_exts = thumb_exts;
+                }
                 match result {
                     Ok(items) => {
                         associations::save_cached_associations(&items);
@@ -465,12 +482,77 @@ impl ViewRsApp {
         .detach();
     }
 
+    #[cfg(target_os = "windows")]
+    pub(super) fn apply_thumbnail_extensions(
+        &mut self,
+        next: std::collections::BTreeSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.thumb_applying {
+            return;
+        }
+        let loc = self.locale();
+        if !next.is_empty() && associations::thumbnail_provider_dll_path().is_none() {
+            self.show_toast(
+                loc.pick(
+                    "未找到 viewrs_thumb.dll",
+                    "找不到 viewrs_thumb.dll",
+                    "viewrs_thumb.dll not found",
+                    "viewrs_thumb.dll が見つかりません",
+                ),
+                true,
+                cx,
+            );
+            return;
+        }
+        let prev = self.thumb_enabled_exts.clone();
+        self.thumb_enabled_exts = next.clone();
+        self.thumb_applying = true;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { associations::apply_thumbnail_provider_extensions(&next) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.thumb_applying = false;
+                match outcome {
+                    Ok(()) => {
+                        let loc = app.locale();
+                        let msg = if app.thumb_enabled_exts.is_empty() {
+                            loc.pick(
+                                "已关闭资源管理器缩略图",
+                                "已關閉檔案總管縮圖",
+                                "Explorer thumbnails disabled",
+                                "エクスプローラーのサムネイルを無効化しました",
+                            )
+                        } else {
+                            loc.pick(
+                                "缩略图设置已更新",
+                                "縮圖設定已更新",
+                                "Thumbnail settings updated",
+                                "サムネイル設定を更新しました",
+                            )
+                        };
+                        app.show_toast(msg, false, cx);
+                    }
+                    Err(err) => {
+                        app.thumb_enabled_exts = prev;
+                        app.show_toast(err, true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn apply_associations(&mut self, cx: &mut Context<Self>) {
         if self.assoc_applying || self.assoc_loading {
             return;
         }
         self.assoc_applying = true;
-        self.assoc_notice = None;
         let selected = self.assoc_selected.clone();
         cx.notify();
 
@@ -520,52 +602,23 @@ impl ViewRsApp {
                                 }
                             }
                         } else if report.needs_os_confirm_count > 0 {
-                            #[cfg(target_os = "windows")]
-                            let auto_opened = associations::open_system_default_apps().is_ok();
-                            #[cfg(not(target_os = "windows"))]
-                            let auto_opened = false;
-                            if auto_opened {
-                                match locale {
-                                    Locale::ZhCn => format!(
-                                        "已打开系统设置，请确认 {} 项后点「刷新」",
-                                        report.needs_os_confirm_count
-                                    ),
-                                    Locale::ZhTw => format!(
-                                        "已開啟系統設定，請確認 {} 項後點「重新整理」",
-                                        report.needs_os_confirm_count
-                                    ),
-                                    Locale::EnUs => format!(
-                                        "Opened System Settings; confirm {} items then click Refresh",
-                                        report.needs_os_confirm_count
-                                    ),
-                                    Locale::JaJp => format!(
-                                        "システム設定を開きました。{} 件を確認後「更新」を押してください",
-                                        report.needs_os_confirm_count
-                                    ),
-                                }
-                            } else {
-                                match locale {
-                                    Locale::ZhCn => format!(
-                                        "已生效 {} 项，另有 {} 项需在系统设置中确认",
-                                        report.immediate_default_count,
-                                        report.needs_os_confirm_count
-                                    ),
-                                    Locale::ZhTw => format!(
-                                        "已生效 {} 項，另有 {} 項需在系統設定中確認",
-                                        report.immediate_default_count,
-                                        report.needs_os_confirm_count
-                                    ),
-                                    Locale::EnUs => format!(
-                                        "Applied {}, {} more need confirmation in System Settings",
-                                        report.immediate_default_count,
-                                        report.needs_os_confirm_count
-                                    ),
-                                    Locale::JaJp => format!(
-                                        "{} 件を適用しました。残り {} 件はシステム設定で確認してください",
-                                        report.immediate_default_count,
-                                        report.needs_os_confirm_count
-                                    ),
-                                }
+                            match locale {
+                                Locale::ZhCn => format!(
+                                    "已生效 {} 项，另有 {} 项需在系统设置中确认",
+                                    report.immediate_default_count, report.needs_os_confirm_count
+                                ),
+                                Locale::ZhTw => format!(
+                                    "已生效 {} 項，另有 {} 項需在系統設定中確認",
+                                    report.immediate_default_count, report.needs_os_confirm_count
+                                ),
+                                Locale::EnUs => format!(
+                                    "Applied {}, {} more need confirmation in System Settings",
+                                    report.immediate_default_count, report.needs_os_confirm_count
+                                ),
+                                Locale::JaJp => format!(
+                                    "{} 件を適用しました。残り {} 件はシステム設定で確認してください",
+                                    report.immediate_default_count, report.needs_os_confirm_count
+                                ),
                             }
                         } else {
                             match locale {
@@ -589,11 +642,9 @@ impl ViewRsApp {
                                 }
                             }
                         };
-                        app.assoc_notice = Some(msg.clone());
                         app.show_toast(msg, false, cx);
                     }
                     Err(err) => {
-                        app.assoc_notice = Some(err.clone());
                         app.show_toast(err, true, cx);
                     }
                 }

@@ -134,11 +134,18 @@ pub(super) const SHORTCUT_GROUPS: &[ShortcutGroup] = &[
                 tokens: &[Literal("Home"), Slash, Literal("End")],
             },
             ShortcutEntry {
+                label_cn: "刷新当前图与目录",
+                label_tw: "重新整理目前圖片與目錄",
+                label_en: "Reload Image & Folder",
+                label_ja: "画像とフォルダを再読み込み",
+                tokens: &[Literal("F5"), Slash, Combo("{SEC}+R")],
+            },
+            ShortcutEntry {
                 label_cn: "开始 / 退出幻灯片",
                 label_tw: "開始 / 退出投影片",
                 label_en: "Start / Exit Slideshow",
                 label_ja: "スライドショー開始 / 終了",
-                tokens: &[Literal("F5")],
+                tokens: &[Literal("F6")],
             },
             ShortcutEntry {
                 label_cn: "暂停 / 继续幻灯片或动图",

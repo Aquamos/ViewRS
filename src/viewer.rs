@@ -109,7 +109,7 @@ impl Viewport {
         self.mode
     }
 
-    /// 计算图片完整贴合可用视口宽高（100% 等比 `contain`，零多余边距）时的缩放倍率。
+    /// 计算图片完整贴合可用视口宽高（100% 等比 `contain`，零多余边距；小图亦等比放大顶满窗口）时的缩放倍率。
     #[must_use]
     pub fn fit_zoom(img_w: f32, img_h: f32, view_w: f32, view_h: f32) -> f32 {
         if img_w <= 0.0 || img_h <= 0.0 || view_w <= 0.0 || view_h <= 0.0 {
@@ -117,7 +117,7 @@ impl Viewport {
         }
         let scale_x = view_w / img_w;
         let scale_y = view_h / img_h;
-        scale_x.min(scale_y).min(1.0).clamp(MIN_ZOOM, MAX_ZOOM)
+        scale_x.min(scale_y).clamp(MIN_ZOOM, MAX_ZOOM)
     }
 
     /// 无边框贴图模式下，根据当前软件窗口尺寸计算紧贴图片比例的目标窗口宽高（消除黑边）。
@@ -370,6 +370,11 @@ mod tests {
         assert!((zoom - (1280.0 / 3840.0)).abs() < 1e-5);
         assert!((3840.0 * zoom - 1280.0).abs() < 1e-3);
         assert!((2160.0 * zoom - 720.0).abs() < 1e-3);
+
+        // 小图在自适应模式下也应等比放大顶满窗口，而非被锁死在 100%
+        let small_zoom = Viewport::fit_zoom(960.0, 640.0, 1920.0, 960.0);
+        assert!((small_zoom - 1.5).abs() < 1e-5);
+        assert!((640.0 * small_zoom - 960.0).abs() < 1e-3);
     }
 
     #[test]

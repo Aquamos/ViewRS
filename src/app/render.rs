@@ -142,13 +142,13 @@ impl Render for ViewRsApp {
         let palette = self.theme.palette();
         let is_fullscreen = window.is_fullscreen();
         let reduce_motion = cx.reduce_motion();
-        let canvas_bg = if is_fullscreen {
+        let canvas_bg = if is_fullscreen || self.slideshow_active {
             0x000000
         } else {
             palette.canvas_bg
         };
 
-        if self.settings.toolbar_disabled() || self.frameless_fit_mode {
+        if self.settings.toolbar_disabled() || self.frameless_fit_mode || self.slideshow_active {
             self.chrome_visible = false;
         } else if let Some(timeout) = self.settings.toolbar_hide_timeout() {
             if self.current_image.is_some()
@@ -191,6 +191,7 @@ impl Render for ViewRsApp {
         let want_nav_buttons = self.files.len() > 1
             && !self.has_modal_dialog()
             && !self.frameless_fit_mode
+            && !self.slideshow_active
             && !self.settings.nav_buttons_disabled()
             && (nav_timeout.is_none() || self.nav_buttons_visible);
         self.nav_fade.set_target(
@@ -204,6 +205,21 @@ impl Render for ViewRsApp {
         }
         if !self.nav_fade.is_visible() {
             self.nav_hovered = false;
+        }
+
+        let want_slideshow_hud =
+            self.slideshow_active && !self.has_modal_dialog() && self.slideshow_hud_visible;
+        self.slideshow_hud_fade.set_target(
+            if want_slideshow_hud { 1.0 } else { 0.0 },
+            CHROME_REVEAL_MS,
+            CHROME_HIDE_MS,
+            reduce_motion,
+        );
+        if self.slideshow_hud_fade.advance(reduce_motion) {
+            window.request_animation_frame();
+        }
+        if !self.slideshow_hud_fade.is_visible() {
+            self.slideshow_hud_hovered = false;
         }
 
         let want_info = self.show_info && self.metadata.is_some();
@@ -453,9 +469,13 @@ impl Render for ViewRsApp {
                 }
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &ToggleAnimation, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleAnimation, w, cx| {
                 if !this.has_modal_dialog() {
-                    this.toggle_animation(cx);
+                    if this.slideshow_active {
+                        this.toggle_slideshow_pause(w, cx);
+                    } else {
+                        this.toggle_animation(cx);
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenExport, _, cx| {
@@ -1218,6 +1238,15 @@ impl Render for ViewRsApp {
             self.filmstrip_anim_last_tick = None;
         }
 
+        if self.slideshow_active && self.slideshow_hud_fade.is_visible() && !self.has_modal_dialog()
+        {
+            canvas = canvas.child(self.render_slideshow_hud(
+                palette,
+                self.slideshow_hud_fade.value(),
+                cx,
+            ));
+        }
+
         if self.info_fade.is_visible() && self.metadata.is_some() {
             canvas = canvas.child(self.render_info_overlay(palette, self.info_fade.value(), cx));
         }
@@ -1276,13 +1305,16 @@ impl Render for ViewRsApp {
                 if let Some(ref message) = self.toast
                     && toast_opacity > 0.01
                 {
-                    let base_bottom = if !self.chrome_fade.is_visible() {
-                        14.0
-                    } else if self.show_filmstrip && self.files.len() >= 2 {
-                        112.0
-                    } else {
-                        48.0
-                    };
+                    let base_bottom =
+                        if self.slideshow_active && self.slideshow_hud_fade.is_visible() {
+                            72.0
+                        } else if !self.chrome_fade.is_visible() {
+                            14.0
+                        } else if self.show_filmstrip && self.files.len() >= 2 {
+                            112.0
+                        } else {
+                            48.0
+                        };
                     canvas = canvas.child(
                         div()
                             .id("toast-pill")

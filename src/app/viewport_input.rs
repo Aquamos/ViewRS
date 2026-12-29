@@ -183,10 +183,10 @@ impl ViewRsApp {
         let locale = self.locale();
         self.show_toast(
             locale.pick(
-                "无边框贴图 · 拖动移动，按 Esc 退出",
-                "無邊框貼圖 · 拖曳移動，按 Esc 退出",
-                "Frameless Fit · Drag to move, Esc to exit",
-                "枠なしフィット · ドラッグで移動、Esc で終了",
+                "无边框贴图 · Esc 退出",
+                "無邊框貼圖 · Esc 退出",
+                "Frameless Fit · Esc to exit",
+                "枠なしフィット · Esc で終了",
             ),
             true,
             cx,
@@ -194,7 +194,12 @@ impl ViewRsApp {
         cx.notify();
     }
 
-    fn exit_frameless_fit(&mut self, window: &mut Window, show_hint: bool, cx: &mut Context<Self>) {
+    pub(super) fn exit_frameless_fit(
+        &mut self,
+        window: &mut Window,
+        show_hint: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !self.frameless_fit_mode {
             return;
         }
@@ -515,10 +520,10 @@ impl ViewRsApp {
         let locale = self.locale();
         self.show_toast(
             locale.pick(
-                "实际尺寸 1:1 · 再点进入无边框贴图",
-                "實際尺寸 1:1 · 再點進入無邊框貼圖",
-                "Actual Size 1:1 · Click again for Frameless Fit",
-                "等倍 1:1 · もう一度押すと枠なしフィット",
+                "实际尺寸 1:1",
+                "實際尺寸 1:1",
+                "Actual Size 1:1",
+                "等倍 1:1",
             ),
             false,
             cx,
@@ -597,19 +602,7 @@ impl ViewRsApp {
     pub(super) fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mark_active();
         if self.slideshow_active {
-            self.slideshow_active = false;
-            self.slideshow_generation = self.slideshow_generation.wrapping_add(1);
-            let locale = self.locale();
-            self.show_toast_with_duration(
-                locale.pick(
-                    "已停止幻灯片",
-                    "已停止投影片",
-                    "Slideshow stopped",
-                    "スライドショーを停止しました",
-                ),
-                Duration::from_millis(650),
-                cx,
-            );
+            self.stop_slideshow(window, cx, true);
             return;
         }
         if self.show_print_dialog {
@@ -1029,6 +1022,26 @@ impl ViewRsApp {
             );
             self.last_mouse_pos = Some(event.position);
             cx.notify();
+            return;
+        }
+
+        // 幻灯片沉浸模式下：指针移动 >= 5px 仅唤醒底部极简控制胶囊，绝不唤醒主工具栏。
+        if self.slideshow_active {
+            if !self.slideshow_hud_visible && !self.has_modal_dialog() {
+                let anchor = *self.chrome_wake_anchor.get_or_insert(event.position);
+                let dx = f32::from(event.position.x - anchor.x);
+                let dy = f32::from(event.position.y - anchor.y);
+                if dx.hypot(dy) < CHROME_WAKE_DEADZONE_PX {
+                    self.last_mouse_pos = Some(event.position);
+                    return;
+                }
+                self.chrome_wake_anchor = None;
+            }
+            self.last_activity = Instant::now();
+            if !self.has_modal_dialog() {
+                self.wake_slideshow_hud(cx);
+            }
+            self.last_mouse_pos = Some(event.position);
             return;
         }
 

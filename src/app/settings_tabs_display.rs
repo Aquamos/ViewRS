@@ -1159,6 +1159,50 @@ impl ViewRsApp {
                                             ),
                                     )
                                     .child(slide_chips),
+                            )
+                            .child(cell_divider())
+                            .child(
+                                div()
+                                    .min_h(px(48.0))
+                                    .py_2()
+                                    .px_4()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(
+                                                svg()
+                                                    .path("icons/maximize.svg")
+                                                    .size(px(15.0))
+                                                    .text_color(rgb(palette.text_muted)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(palette.text_primary))
+                                                    .child(locale.pick(
+                                                        "全屏放映",
+                                                        "全螢幕放映",
+                                                        "Fullscreen Slideshow",
+                                                        "フルスクリーン再生",
+                                                    )),
+                                            ),
+                                    )
+                                    .child(switch_pill(
+                                        "settings-slideshow-fullscreen-toggle",
+                                        self.settings.slideshow_fullscreen,
+                                        |this, _, cx| {
+                                            this.settings.slideshow_fullscreen =
+                                                !this.settings.slideshow_fullscreen;
+                                            this.persist_settings();
+                                            cx.notify();
+                                        },
+                                    )),
                             ),
                     ),
             )

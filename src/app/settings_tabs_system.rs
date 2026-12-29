@@ -416,16 +416,16 @@ impl ViewRsApp {
             );
             let thumb_desc = if has_thumb_dll {
                 locale.pick(
-                    "为 JXL / SVGZ / TGA / PNM / QOI / ICO / 超大 TIFF 补全预览（不覆盖已有软件，刷新文件夹生效）",
-                    "為 JXL / SVGZ / TGA / PNM / QOI / ICO / 超大 TIFF 補全預覽（不覆蓋現有軟體，重新整理生效）",
-                    "Fill previews for JXL, SVGZ, TGA, PNM, QOI, ICO & huge TIFF without replacing existing handlers",
-                    "JXL / SVGZ / TGA / PNM / QOI / ICO / 大容量 TIFF のプレビューを補完（既存ハンドラは上書きしません）",
+                    "JXL · SVGZ · TGA · PNM · QOI · ICO · 大图 TIFF",
+                    "JXL · SVGZ · TGA · PNM · QOI · ICO · 大圖 TIFF",
+                    "JXL · SVGZ · TGA · PNM · QOI · ICO · Large TIFF",
+                    "JXL · SVGZ · TGA · PNM · QOI · ICO · 大容量 TIFF",
                 )
             } else {
                 locale.pick(
-                    "未找到 viewrs_thumb.dll，请使用包含缩略图扩展的安装包或完整压缩包",
-                    "找不到 viewrs_thumb.dll，請使用包含縮圖擴充的安裝檔或完整壓縮檔",
-                    "viewrs_thumb.dll not found alongside the executable",
+                    "未找到 viewrs_thumb.dll",
+                    "找不到 viewrs_thumb.dll",
+                    "viewrs_thumb.dll not found",
                     "viewrs_thumb.dll が見つかりません",
                 )
             };
@@ -454,15 +454,15 @@ impl ViewRsApp {
                         Ok(()) => {
                             let msg = if target {
                                 loc.pick(
-                                    "已启用资源管理器缩略图（按 F5 刷新文件夹即可）",
-                                    "已啟用檔案總管縮圖（按 F5 重新整理即可）",
-                                    "Explorer thumbnails enabled (press F5 to refresh)",
-                                    "エクスプローラーのサムネイルを有効化しました（F5 で更新）",
+                                    "已启用资源管理器缩略图",
+                                    "已啟用檔案總管縮圖",
+                                    "Explorer thumbnails enabled",
+                                    "エクスプローラーのサムネイルを有効化しました",
                                 )
                             } else {
                                 loc.pick(
-                                    "已停用资源管理器缩略图并清理 ViewRS 注册项",
-                                    "已停用檔案總管縮圖並清理 ViewRS 註冊項",
+                                    "已停用资源管理器缩略图",
+                                    "已停用檔案總管縮圖",
                                     "Explorer thumbnails disabled",
                                     "エクスプローラーのサムネイルを無効化しました",
                                 )

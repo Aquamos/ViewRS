@@ -52,10 +52,17 @@ impl ViewRsApp {
                 self.rotation_turns = 0;
                 if self.files.is_empty() {
                     self.slideshow_active = false;
+                    self.slideshow_paused = false;
+                    self.slideshow_generation = self.slideshow_generation.wrapping_add(1);
                     self.current_index = 0;
                     self.current_image = None;
                     self.metadata = None;
                 } else {
+                    if self.files.len() <= 1 && self.slideshow_active {
+                        self.slideshow_active = false;
+                        self.slideshow_paused = false;
+                        self.slideshow_generation = self.slideshow_generation.wrapping_add(1);
+                    }
                     if self.current_index >= self.files.len() {
                         self.current_index = self.files.len() - 1;
                     }

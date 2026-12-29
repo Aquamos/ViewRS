@@ -1462,9 +1462,10 @@ impl ViewRsApp {
                                             if !this.settings.free_drag_image
                                                 && let Some(image) = this.current_image.as_ref()
                                             {
+                                                let (img_w, img_h) = this.image_logical_size(image);
                                                 this.viewport.clamp_pan(
-                                                    image.orig_width as f32,
-                                                    image.orig_height as f32,
+                                                    img_w,
+                                                    img_h,
                                                     this.viewport_size.0,
                                                     this.viewport_size.1,
                                                 );

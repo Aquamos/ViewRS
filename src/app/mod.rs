@@ -48,6 +48,18 @@ use crate::settings::{self, AppSettings, ToolbarWakeMode, TransitionMode};
 use crate::updater::{self, UpdateInfo};
 use crate::viewer::Viewport;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SharpViewportKey {
+    pub(super) image_ptr: usize,
+    pub(super) rotation_turns: u8,
+    pub(super) frame_w_phys: i32,
+    pub(super) frame_h_phys: i32,
+    pub(super) rel_l_phys: i32,
+    pub(super) rel_t_phys: i32,
+    pub(super) dst_w: u32,
+    pub(super) dst_h: u32,
+}
+
 pub struct ViewRsApp {
     focus_handle: FocusHandle,
     files: Vec<PathBuf>,
@@ -56,6 +68,13 @@ pub struct ViewRsApp {
     current_image: Option<Arc<DecodedImage>>,
     /// 放大升级为高分辨率纹理时保留原 `2048px` 显示代理，避免被预加载挤出缓存导致缩回适应窗口时无法 0ms 回切释放。
     upgraded_from_proxy: Option<Arc<DecodedImage>>,
+    /// 当前超长图活动切片源（`Arc::as_ptr`）与视口内已物化的切片 GPU 纹理表（离屏即时 `drop_image` 回收）。
+    active_strip_source: Option<usize>,
+    active_strip_tiles: std::collections::HashMap<usize, Arc<RenderImage>>,
+    /// 放大 > 105% 静止时由后台 SIMD `CatmullRom` 生成的视口级锐化纹理（1 屏 ~8–14 MB，平移/切图即时回收）。
+    sharp_viewport_tile: Option<(SharpViewportKey, Arc<RenderImage>)>,
+    sharp_viewport_pending: Option<SharpViewportKey>,
+    sharp_viewport_gen: u64,
     loading_preview: Option<(Arc<RenderImage>, f32, f32)>,
     load_error: Option<String>,
     metadata: Option<ImageMetadata>,
@@ -171,6 +190,7 @@ pub struct ViewRsApp {
     full_res_loading_gen: Option<u64>,
     last_nav_dir: i8,
     last_nav_step_at: Option<Instant>,
+    display_scale_factor: f32,
     always_on_top: bool,
     wheel_flip_accum: f32,
     context_menu_pos: Option<Point<Pixels>>,
@@ -199,6 +219,7 @@ impl ViewRsApp {
         let focus_handle = cx.focus_handle();
         let rename_focus = cx.focus_handle();
         let viewport_size = current_viewport_size(window);
+        let display_scale_factor = window.scale_factor().max(1.0);
         let settings = settings::load_settings();
         let theme = if settings.dark_theme {
             ThemeMode::Dark
@@ -213,6 +234,11 @@ impl ViewRsApp {
             rotation_turns: 0,
             current_image: None,
             upgraded_from_proxy: None,
+            active_strip_source: None,
+            active_strip_tiles: std::collections::HashMap::new(),
+            sharp_viewport_tile: None,
+            sharp_viewport_pending: None,
+            sharp_viewport_gen: 0,
             loading_preview: None,
             load_error: None,
             metadata: None,
@@ -336,6 +362,7 @@ impl ViewRsApp {
             full_res_loading_gen: None,
             last_nav_dir: 1,
             last_nav_step_at: None,
+            display_scale_factor,
             always_on_top: false,
             wheel_flip_accum: 0.0,
             context_menu_pos: None,
@@ -561,6 +588,34 @@ impl ViewRsApp {
         .detach();
     }
 
+    /// 返回图片在当前显示器 DPI 缩放下的 1:1 物理像素逻辑尺寸（`orig / scale_factor`）。
+    ///
+    /// 使 `zoom = 1.0 (100%)` 在 Windows 125%/150%/200% 缩放屏与 macOS Retina 200% 屏上均严格对应
+    /// 「1 图像素 = 1 物理屏幕像素」，消除非整数倍高分屏双线性插值模糊。
+    #[inline]
+    pub(super) fn image_logical_size(&self, image: &DecodedImage) -> (f32, f32) {
+        let scale = self.display_scale_factor.max(1.0);
+        (
+            image.orig_width as f32 / scale,
+            image.orig_height as f32 / scale,
+        )
+    }
+
+    pub(super) fn clear_active_strip_tiles(&mut self, cx: &mut Context<Self>) {
+        self.active_strip_source = None;
+        for (_, tile) in self.active_strip_tiles.drain() {
+            cx.drop_image(tile, None);
+        }
+    }
+
+    pub(super) fn clear_sharp_viewport_tile(&mut self, cx: &mut Context<Self>) {
+        self.sharp_viewport_pending = None;
+        self.sharp_viewport_gen = self.sharp_viewport_gen.wrapping_add(1);
+        if let Some((_, old_tile)) = self.sharp_viewport_tile.take() {
+            cx.drop_image(old_tile, None);
+        }
+    }
+
     fn drop_decoded_textures(image: &DecodedImage, cx: &mut Context<Self>) {
         if let Some(ref anim) = image.animation {
             for frame in &anim.frames {
@@ -621,8 +676,9 @@ impl ViewRsApp {
             return;
         }
         if let Some(image) = self.current_image.as_ref() {
-            let draw_w = image.orig_width as f32 * self.viewport.zoom();
-            let draw_h = image.orig_height as f32 * self.viewport.zoom();
+            let (img_w, img_h) = self.image_logical_size(image);
+            let draw_w = img_w * self.viewport.zoom();
+            let draw_h = img_h * self.viewport.zoom();
             self.transition_prev = Some(TransitionPrev {
                 image: Arc::clone(image),
                 draw_w,
@@ -673,12 +729,9 @@ impl ViewRsApp {
         }
         if reset_viewport {
             self.zoom_anim = None;
-            self.viewport.reset_fit(
-                decoded.orig_width as f32,
-                decoded.orig_height as f32,
-                self.viewport_size.0,
-                self.viewport_size.1,
-            );
+            let (img_w, img_h) = self.image_logical_size(&decoded);
+            self.viewport
+                .reset_fit(img_w, img_h, self.viewport_size.0, self.viewport_size.1);
         }
         if self.show_filmstrip && !self.thumbs.contains(&path) {
             let thumb = decoder::thumbnail_from_render_image(
@@ -1195,7 +1248,7 @@ impl ViewRsApp {
         self.rotation_turns = next_turns;
 
         self.zoom_anim = None;
-        let (orig_w, orig_h) = (rotated.orig_width as f32, rotated.orig_height as f32);
+        let (orig_w, orig_h) = self.image_logical_size(&rotated);
         let stage_size = self.stage_size(window);
         if self.frameless_fit_mode {
             let (budget_w, budget_h) = self
